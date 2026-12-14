@@ -11,6 +11,8 @@ export interface SearchParams {
   query: string;
   register?: RegisterType;
   wordType?: WordType | "";
+  /** When true, only everyday words are returned. */
+  common?: boolean;
   limit?: number;
   signal?: AbortSignal;
 }
@@ -26,6 +28,7 @@ export async function searchDictionary({
   query,
   register,
   wordType,
+  common,
   limit = 20,
   signal,
 }: SearchParams): Promise<SearchResult> {
@@ -38,6 +41,9 @@ export async function searchDictionary({
   }
   if (wordType) {
     params.set("type", wordType);
+  }
+  if (common) {
+    params.set("common", "true");
   }
   return apiFetch<SearchResult>(`/api/search?${params.toString()}`, { signal });
 }

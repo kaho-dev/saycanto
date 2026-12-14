@@ -198,4 +198,65 @@ describe("EntryCard", () => {
     expect(screen.getByText("thank you")).toBeInTheDocument();
     expect(screen.getByText("Excuse me, check please.")).toBeInTheDocument();
   });
+
+  it("shows the frequency badge when a band is set and nothing when it is absent", () => {
+    const { rerender } = render(
+      <EntryCard
+        entries={[
+          {
+            id: "m4-goi1",
+            english: ["thank you"],
+            jyutping: "m4 goi1",
+            traditional: "唔該",
+            simplified: "唔该",
+            frequencyBand: "common",
+          },
+        ]}
+      />
+    );
+    expect(screen.getByText("Common")).toBeInTheDocument();
+
+    rerender(
+      <EntryCard
+        entries={[
+          {
+            id: "m4-goi1",
+            english: ["thank you"],
+            jyutping: "m4 goi1",
+            traditional: "唔該",
+            simplified: "唔该",
+          },
+        ]}
+      />
+    );
+    expect(screen.queryByText("Common")).not.toBeInTheDocument();
+    expect(screen.queryByText("Rare")).not.toBeInTheDocument();
+  });
+
+  it("shows the frequency badge on each reading in a grouped card", () => {
+    render(
+      <EntryCard
+        entries={[
+          {
+            id: "hek3-jaak3",
+            english: ["eat"],
+            jyutping: "jaak3",
+            traditional: "吃",
+            simplified: "吃",
+            frequencyBand: "common",
+          },
+          {
+            id: "hek3-hek3",
+            english: ["eat"],
+            jyutping: "hek3",
+            traditional: "吃",
+            simplified: "吃",
+            frequencyBand: "rare",
+          },
+        ]}
+      />
+    );
+    expect(screen.getByText("Common")).toBeInTheDocument();
+    expect(screen.getByText("Rare")).toBeInTheDocument();
+  });
 });
