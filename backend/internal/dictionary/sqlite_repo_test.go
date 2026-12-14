@@ -609,10 +609,80 @@ func TestCountTypesIgnoresPrefixMatches(t *testing.T) {
 	if got, _ := repo.Search(context.Background(), SearchQuery{Query: "so", WordType: "classifier", Limit: 10}); len(got) != 0 {
 		t.Errorf("so + classifier should not list 啲 (some): %+v", got)
 	}
-	if got, _ := repo.Search(context.Background(), SearchQuery{Query: "so", Limit: 10}); len(got) != 2 {
-		t.Errorf("unfiltered so should still prefix-match some: %d", len(got))
+	if got, _ := repo.Search(context.Background(), SearchQuery{Query: "so", Limit: 10}); len(got) != 1 {
+		t.Errorf("unfiltered so is a short ASCII query and should whole-word match only 'so': %d", len(got))
 	}
 	if got := buildFTSWholeWordQuery(`m4 "goi1" 唔`); got != `"m4" "goi1" "唔"*` {
 		t.Errorf("whole-word FTS = %s", got)
+	}
+}
+
+// 1-2 character ASCII queries match whole words instead of prefixes, so they
+// stay fast and agree with CountTypes; 3+ character and Han queries keep prefix
+// matching.
+func TestSQLiteRepositoryShortASCIIQueryRule(t *testing.T) {
+	db := setupEmptyDB(t)
+	seed := []Entry{
+		{ID: "so2-ji5", English: []string{"so", "therefore"}, Jyutping: "so2 ji5", Traditional: "所以", Simplified: "所以", WordTypes: []string{"conjunction"}},
+		{ID: "di1", English: []string{"some"}, Jyutping: "di1", Traditional: "啲", Simplified: "啲", WordTypes: []string{"classifier"}},
+		{ID: "seoi2", English: []string{"water"}, Jyutping: "seoi2", Traditional: "水", Simplified: "水"},
+		{ID: "tung4", English: []string{"and"}, Jyutping: "tung4", Traditional: "同", Simplified: "同"},
+	}
+	if err := InsertEntries(context.Background(), db, seed); err != nil {
+		t.Fatal(err)
+	}
+	repo := NewSQLiteRepository(db)
+	ctx := context.Background()
+
+	// "so" (2 chars) whole-word matches only "so", not "some".
+	if got, _ := repo.Search(ctx, SearchQuery{Query: "so", Limit: 10}); len(got) != 1 || got[0].ID != "so2-ji5" {
+		t.Errorf("so: want [so2-ji5], got %+v", idsOf(got))
+	}
+	// "wa" (2 chars) does not prefix-match "water".
+	if got, _ := repo.Search(ctx, SearchQuery{Query: "wa", Limit: 10}); len(got) != 0 {
+		t.Errorf("wa: want no entries, got %+v", idsOf(got))
+	}
+	// "wat" (3 chars) keeps prefix matching and finds "water".
+	if got, _ := repo.Search(ctx, SearchQuery{Query: "wat", Limit: 10}); len(got) != 1 || got[0].ID != "seoi2" {
+		t.Errorf("wat: want [seoi2], got %+v", idsOf(got))
+	}
+	// Counts agree with the short-query whole-word list.
+	if c, _ := repo.CountTypes(ctx, SearchQuery{Query: "so"}); c.Total != 1 || c.ByType["conjunction"] != 1 {
+		t.Errorf("so counts: %+v", c)
+	}
+}
+
+// A short English query returns entries, total and type counts over the same
+// whole-word set, so they agree with each other instead of the list showing
+// prefix matches while the counts do not.
+func TestShortQueryCountConsistency(t *testing.T) {
+	db := setupEmptyDB(t)
+	seed := []Entry{
+		{ID: "heoi3", English: []string{"to go", "go"}, Jyutping: "heoi3", Traditional: "去", Simplified: "去", WordTypes: []string{"verb"}},
+		{ID: "dou3", English: []string{"to reach", "reach"}, Jyutping: "dou3", Traditional: "到", Simplified: "到", WordTypes: []string{"verb"}},
+		{ID: "gam1-jat6", English: []string{"today"}, Jyutping: "gam1 jat6", Traditional: "今日", Simplified: "今日", WordTypes: []string{"noun"}},
+	}
+	if err := InsertEntries(context.Background(), db, seed); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(NewSQLiteRepository(db))
+
+	res, err := svc.Search(context.Background(), SearchQuery{Query: "to", Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// "to" is a short ASCII query: only whole-word "to" matches, so "today" is
+	// left out of both the list and the counts.
+	if len(res.Entries) != 2 {
+		t.Errorf("to: want 2 whole-word entries, got %+v", idsOf(res.Entries))
+	}
+	if res.Total != 2 {
+		t.Errorf("to: total = %d, want 2", res.Total)
+	}
+	if res.TypeCounts["verb"] != 2 || res.TypeCounts["noun"] != 0 {
+		t.Errorf("to: typeCounts = %v, want verb 2 and no noun", res.TypeCounts)
+	}
+	if res.Untyped != 0 {
+		t.Errorf("to: untyped = %d, want 0", res.Untyped)
 	}
 }

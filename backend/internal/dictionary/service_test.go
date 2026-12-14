@@ -281,7 +281,7 @@ func TestServiceSearchJyutpingPrefix(t *testing.T) {
 }
 
 func TestServiceSearchDoesNotRetryAmbiguousEnglish(t *testing.T) {
-	for _, q := range []string{"bean", "doze", "water", "thank you"} {
+	for _, q := range []string{"bean", "doze", "water", "thank you", "a", "to", "so"} {
 		var queries []SearchQuery
 		svc := NewService(&mockRepo{
 			searchFn: func(ctx context.Context, q SearchQuery) ([]Entry, error) {

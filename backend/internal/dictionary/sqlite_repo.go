@@ -161,8 +161,10 @@ func InsertEntries(ctx context.Context, db *sql.DB, entries []Entry) error {
 // Search queries entries_fts using FTS5 prefix matching and joins with entries.
 func (r *SQLiteRepository) Search(ctx context.Context, q SearchQuery) ([]Entry, error) {
 	ftsExpr := buildFTSQuery(q.Query)
-	if q.WordType != "" && !q.JyutpingPrefix {
-		// Filtered lists use whole words, like CountTypes, so the list matches the chip's count.
+	if isShortASCIIQuery(q.Query) || (q.WordType != "" && !q.JyutpingPrefix) {
+		// Filtered lists and short ASCII queries match whole words, like CountTypes,
+		// so the list agrees with the chip's count. Whole-word matching also keeps
+		// 1-2 letter prefixes ("a", "to") from scanning huge result sets.
 		ftsExpr = buildFTSWholeWordQuery(q.Query)
 	}
 	if ftsExpr == "" {
@@ -549,4 +551,14 @@ func isASCII(s string) bool {
 		}
 	}
 	return true
+}
+
+// isShortASCIIQuery reports whether s is a 1- or 2-character ASCII query. Such
+// queries are matched whole-word instead of as prefixes, because a 1-2 letter
+// prefix ("a", "to") matches so many entries that ranking and type counts get
+// slow, and whole-word matching keeps the entries consistent with CountTypes.
+// Han and Jyutping queries are never ASCII-only, so they keep prefix behaviour.
+func isShortASCIIQuery(s string) bool {
+	t := strings.TrimSpace(s)
+	return t != "" && isASCII(t) && len(t) <= 2
 }
