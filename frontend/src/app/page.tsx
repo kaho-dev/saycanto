@@ -4,6 +4,7 @@ import { EntryCard } from "@/features/dictionary/components/EntryCard";
 import { SearchBar } from "@/features/dictionary/components/SearchBar";
 import { SuggestionChips } from "@/features/dictionary/components/SuggestionChips";
 import { WordTypeChips } from "@/features/dictionary/components/WordTypeChips";
+import { groupByCharacters } from "@/features/dictionary/groupEntries";
 import { useSearch } from "@/features/dictionary/hooks/useSearch";
 import { useStarterWords } from "@/features/dictionary/hooks/useStarterWords";
 
@@ -25,6 +26,7 @@ export default function HomePage() {
   const isSearching = query.trim() !== "";
   const starter = useStarterWords(register, !isSearching);
   const displayedEntries = isSearching ? entries : starter.entries;
+  const groups = groupByCharacters(displayedEntries);
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-8 sm:py-12">
@@ -87,8 +89,8 @@ export default function HomePage() {
             </h2>
           </div>
         )}
-        {displayedEntries.map((entry) => (
-          <EntryCard key={entry.id} entry={entry} />
+        {groups.map((group) => (
+          <EntryCard key={group[0].id} entries={group} />
         ))}
       </section>
     </main>

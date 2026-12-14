@@ -65,10 +65,10 @@ describe("word types in the card, API and search hook", () => {
   it("labels an entry with its word types, falling back to partOfSpeech", () => {
     const base = { english: ["and"], jyutping: "tung4", traditional: "同", simplified: "同" };
     const { rerender } = render(
-      <EntryCard entry={{ ...base, id: "tung4", wordTypes: ["preposition", "conjunction"], partOfSpeech: "conjunction" }} />
+      <EntryCard entries={[{ ...base, id: "tung4", wordTypes: ["preposition", "conjunction"], partOfSpeech: "conjunction" }]} />
     );
     expect(screen.getByText("同 · preposition, conjunction")).toBeInTheDocument();
-    rerender(<EntryCard entry={{ ...base, id: "tung4-b", partOfSpeech: "conjunction" }} />);
+    rerender(<EntryCard entries={[{ ...base, id: "tung4-b", partOfSpeech: "conjunction" }]} />);
     expect(screen.getByText("同 · conjunction")).toBeInTheDocument();
   });
 
