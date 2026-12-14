@@ -50,26 +50,60 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 	// syllables find their stored toned forms. English queries are left alone.
 	normalized, jyutpingPrefix, isJyutping := classifyJyutping(trimmed)
 
+	// Short ASCII queries ("a", "and", "to") match so many English words that
+	// prefix ranking and type counting get slow. They take a fast path: exact
+	// meanings first, prefix as a fallback, and no type-count breakdown.
+	short := isShortASCIIQuery(trimmed) && wordType == ""
+
 	// Search the query exactly as typed first, so normal English queries behave
 	// exactly as before. Only when nothing matches do we retry with the spaced
-	// Jyutping form.
+	// Jyutping form (or, for a short query, with a plain prefix search).
 	effectiveQuery := trimmed
 	entries, err := s.repo.Search(ctx, SearchQuery{
-		Query:    trimmed,
-		Register: register,
-		WordType: wordType,
-		Limit:    limit,
+		Query:     trimmed,
+		Register:  register,
+		WordType:  wordType,
+		Limit:     limit,
+		ExactOnly: short,
 	})
 	if err != nil {
 		return SearchResult{}, err
 	}
-	if len(entries) == 0 && isJyutping {
-		effectiveQuery = normalized
-		entries, err = s.repo.Search(ctx, SearchQuery{
-			Query:          normalized,
+	if len(entries) == 0 {
+		if short {
+			entries, err = s.repo.Search(ctx, SearchQuery{
+				Query:    trimmed,
+				Register: register,
+				WordType: wordType,
+				Limit:    limit,
+			})
+			if err != nil {
+				return SearchResult{}, err
+			}
+		} else if isJyutping {
+			effectiveQuery = normalized
+			entries, err = s.repo.Search(ctx, SearchQuery{
+				Query:          normalized,
+				Register:       register,
+				WordType:       wordType,
+				Limit:          limit,
+				JyutpingPrefix: jyutpingPrefix,
+			})
+			if err != nil {
+				return SearchResult{}, err
+			}
+		}
+	}
+
+	var counts TypeCounts
+	if short {
+		// The type breakdown would scan every whole-word match of a common word,
+		// so short queries skip it and report the entries they actually return.
+		counts = TypeCounts{Total: len(entries)}
+	} else {
+		counts, err = s.repo.CountTypes(ctx, SearchQuery{
+			Query:          effectiveQuery,
 			Register:       register,
-			WordType:       wordType,
-			Limit:          limit,
 			JyutpingPrefix: jyutpingPrefix,
 		})
 		if err != nil {
@@ -77,14 +111,6 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 		}
 	}
 
-	counts, err := s.repo.CountTypes(ctx, SearchQuery{
-		Query:          effectiveQuery,
-		Register:       register,
-		JyutpingPrefix: jyutpingPrefix,
-	})
-	if err != nil {
-		return SearchResult{}, err
-	}
 	if entries == nil {
 		entries = []Entry{}
 	}

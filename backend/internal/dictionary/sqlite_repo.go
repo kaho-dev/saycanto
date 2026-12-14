@@ -160,11 +160,13 @@ func InsertEntries(ctx context.Context, db *sql.DB, entries []Entry) error {
 
 // Search queries entries_fts using FTS5 prefix matching and joins with entries.
 func (r *SQLiteRepository) Search(ctx context.Context, q SearchQuery) ([]Entry, error) {
+	if q.ExactOnly {
+		return r.searchExact(ctx, q)
+	}
 	ftsExpr := buildFTSQuery(q.Query)
-	if isShortASCIIQuery(q.Query) || (q.WordType != "" && !q.JyutpingPrefix) {
-		// Filtered lists and short ASCII queries match whole words, like CountTypes,
-		// so the list agrees with the chip's count. Whole-word matching also keeps
-		// 1-2 letter prefixes ("a", "to") from scanning huge result sets.
+	if q.WordType != "" && !q.JyutpingPrefix {
+		// Filtered lists match whole words, like CountTypes, so the list agrees
+		// with the chip's count.
 		ftsExpr = buildFTSWholeWordQuery(q.Query)
 	}
 	if ftsExpr == "" {
@@ -259,6 +261,52 @@ func (r *SQLiteRepository) Search(ctx context.Context, q SearchQuery) ([]Entry, 
 			return nil, err
 		}
 		entries = append(entries, extra...)
+	}
+	return entries, nil
+}
+
+// searchExact returns entries whose meaning exactly equals the query: a gloss key,
+// the whole Jyutping, or the headword. It scans entries with instr() instead of FTS,
+// so a short ASCII query ("a", "and", "to") — whose whole-word and prefix matches
+// number in the tens of thousands — stays fast. The service falls back to a normal
+// prefix search when nothing matches exactly.
+func (r *SQLiteRepository) searchExact(ctx context.Context, q SearchQuery) ([]Entry, error) {
+	key := exactKey(q.Query)
+	headword := strings.TrimSpace(q.Query)
+
+	querySQL := `
+		SELECT id, english_json, jyutping, traditional, simplified,
+		       part_of_speech, register, classifier, notes, examples_json, source, word_types
+		FROM entries
+		WHERE (instr(gloss_keys, '|' || ? || '|') > 0 OR lower(jyutping) = ? OR traditional = ? OR simplified = ?)
+	`
+	args := []any{key, key, headword, headword}
+	if q.Register != "" {
+		querySQL += ` AND (register = ? OR register = 'both')`
+		args = append(args, q.Register)
+	}
+	if q.WordType != "" {
+		querySQL += ` AND instr(word_types, '|' || ? || '|') > 0`
+		args = append(args, q.WordType)
+	}
+	querySQL += `
+		ORDER BY
+			CASE WHEN source = 'custom' THEN 0 ELSE 1 END,
+			freq DESC,
+			CASE WHEN register = 'spoken' THEN 0 WHEN register = 'both' THEN 1 ELSE 2 END,
+			id ASC
+		LIMIT ?
+	`
+	args = append(args, q.Limit)
+
+	rows, err := r.db.QueryContext(ctx, querySQL, args...)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := scanEntries(rows)
+	rows.Close()
+	if err != nil {
+		return nil, err
 	}
 	return entries, nil
 }
@@ -553,12 +601,12 @@ func isASCII(s string) bool {
 	return true
 }
 
-// isShortASCIIQuery reports whether s is a 1- or 2-character ASCII query. Such
-// queries are matched whole-word instead of as prefixes, because a 1-2 letter
-// prefix ("a", "to") matches so many entries that ranking and type counts get
-// slow, and whole-word matching keeps the entries consistent with CountTypes.
-// Han and Jyutping queries are never ASCII-only, so they keep prefix behaviour.
+// isShortASCIIQuery reports whether s is a 1-3 character ASCII query. Such
+// queries ("a", "and", "to") match so many English words that prefix ranking and
+// type counting get slow, so the service gives them a fast path: exact meanings
+// first, prefix as a fallback, and no type-count breakdown. Han and Jyutping
+// queries are not ASCII-only, so they keep their normal behaviour.
 func isShortASCIIQuery(s string) bool {
 	t := strings.TrimSpace(s)
-	return t != "" && isASCII(t) && len(t) <= 2
+	return t != "" && isASCII(t) && len(t) <= 3
 }

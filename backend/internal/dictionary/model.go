@@ -68,6 +68,10 @@ type SearchQuery struct {
 	// JyutpingPrefix matches the query's Latin tokens as FTS prefixes instead of
 	// whole words, so tone-less Jyutping syllables find their stored toned forms.
 	JyutpingPrefix bool
+	// ExactOnly matches only entries whose meaning exactly equals the query (a
+	// gloss key, whole Jyutping, or headword), skipping FTS prefix/whole-word
+	// matching. Short ASCII queries use it so common words stay fast.
+	ExactOnly bool
 }
 
 // SearchResult is the API response model for search requests.
