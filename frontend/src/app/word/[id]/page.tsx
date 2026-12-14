@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { getWordById, searchDictionary } from "@/features/dictionary/api/dictionaryApi";
 import { EntryCard } from "@/features/dictionary/components/EntryCard";
+import { ToneLegend } from "@/features/dictionary/components/ToneLegend";
 import { charactersKey } from "@/features/dictionary/groupEntries";
 import type { DictionaryEntry } from "@/features/dictionary/types";
 
@@ -43,6 +44,9 @@ export default async function WordDetailPage({
       >
         ← Back to search
       </Link>
+      <div className="mb-6">
+        <ToneLegend />
+      </div>
       {entries.length > 0 ? (
         <EntryCard entries={entries} />
       ) : (

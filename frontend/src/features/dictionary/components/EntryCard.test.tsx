@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { DictionaryEntry } from "../types";
+import { TONE_CLASSES } from "../jyutpingTones";
 import { EntryCard } from "./EntryCard";
 
 describe("EntryCard", () => {
@@ -135,6 +136,38 @@ describe("EntryCard", () => {
     ).map((el) => el.textContent ?? "");
     expect(tagged).not.toContain("bui1");
     expect(tagged).not.toContain("For gifts or deep gratitude");
+  });
+
+  it("colours headword and example Jyutping by tone while keeping the link name plain", () => {
+    const entry: DictionaryEntry = {
+      id: "m4-goi1",
+      english: ["thank you"],
+      jyutping: "m4 goi1",
+      traditional: "唔該",
+      simplified: "唔该",
+      examples: [
+        {
+          jyutping: "m4 goi1, maai4 daan1.",
+          cantonese: "唔該，埋單。",
+          english: "Excuse me, check please.",
+        },
+      ],
+    };
+
+    const { container } = render(<EntryCard entries={[entry]} />);
+
+    expect(screen.getByRole("link", { name: "m4 goi1" })).toHaveAttribute(
+      "href",
+      "/word/m4-goi1"
+    );
+
+    const toneClasses = Array.from(
+      container.querySelectorAll('[aria-hidden="true"] span')
+    ).map((el) => (el as HTMLElement).className);
+    expect(toneClasses).toContain(TONE_CLASSES[4]);
+    expect(toneClasses).toContain(TONE_CLASSES[1]);
+
+    expect(screen.getByText("m4 goi1, maai4 daan1.")).toHaveClass("sr-only");
   });
 
   it("renders an ungrouped single entry as before", () => {

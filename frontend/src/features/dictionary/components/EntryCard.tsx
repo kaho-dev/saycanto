@@ -5,6 +5,7 @@ import { ListenButton } from "@/shared/ui/ListenButton";
 import type { DictionaryEntry, ExampleSentence } from "../types";
 import { WORD_TYPE_LABELS } from "../wordTypes";
 import { RegisterBadge } from "./RegisterBadge";
+import { ToneColoredJyutping } from "./ToneColoredJyutping";
 
 /** Runs of Chinese characters (and compatibility ideographs), tagged zh-Hant when rendered. */
 const CHINESE_RUN = /[\u3400-\u9fff\uf900-\ufaff]+/g;
@@ -78,7 +79,9 @@ function ExamplesList({ examples }: { examples: ExampleSentence[] }) {
           className="rounded-lg bg-slate-50 p-3 text-sm"
         >
           <div className="flex flex-wrap items-center gap-2">
-            <p className="font-medium text-indigo-900">{example.jyutping}</p>
+            <p className="font-medium text-indigo-900">
+              <ToneColoredJyutping text={example.jyutping} />
+            </p>
             <ListenButton
               text={example.cantonese}
               label={`example: ${example.cantonese}`}
@@ -127,7 +130,7 @@ export function EntryCard({ entries }: { entries: DictionaryEntry[] }) {
                 href={`/word/${encodeURIComponent(entry.id)}`}
                 className="break-words text-xl font-bold tracking-tight text-indigo-700 hover:underline sm:text-2xl"
               >
-                {entry.jyutping}
+                <ToneColoredJyutping text={entry.jyutping} />
               </Link>
               <CopyButton text={entry.jyutping} label={`Jyutping ${entry.jyutping}`} />
               <ListenButton text={entry.traditional} label={entry.traditional} />
@@ -157,7 +160,7 @@ export function EntryCard({ entries }: { entries: DictionaryEntry[] }) {
                 href={`/word/${encodeURIComponent(reading.id)}`}
                 className="break-words text-lg font-bold tracking-tight text-indigo-700 hover:underline"
               >
-                {reading.jyutping}
+                <ToneColoredJyutping text={reading.jyutping} />
               </Link>
               <CopyButton
                 text={reading.jyutping}
