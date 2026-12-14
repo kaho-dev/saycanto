@@ -3,6 +3,7 @@
 import { EntryCard } from "@/features/dictionary/components/EntryCard";
 import { SearchBar } from "@/features/dictionary/components/SearchBar";
 import { SuggestionChips } from "@/features/dictionary/components/SuggestionChips";
+import { ToneLegend } from "@/features/dictionary/components/ToneLegend";
 import { WordTypeChips } from "@/features/dictionary/components/WordTypeChips";
 import { groupByCharacters } from "@/features/dictionary/groupEntries";
 import { useSearch } from "@/features/dictionary/hooks/useSearch";
@@ -47,6 +48,10 @@ export default function HomePage() {
       />
 
       <SuggestionChips activeQuery={query} onSelect={setQuery} />
+
+      <div className="mt-4">
+        <ToneLegend />
+      </div>
 
       {isSearching && (
         <WordTypeChips
