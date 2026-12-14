@@ -22,7 +22,9 @@ func TestSegmentJyutping(t *testing.T) {
 		{"ding", []string{"ding"}},
 		{"water", nil},
 		{"thank", nil},
+		// These split mechanically, but classifyJyutping rejects them as ambiguous.
 		{"bean", []string{"be", "an"}},
+		{"doze", []string{"do", "ze"}},
 	}
 	for _, c := range cases {
 		got := segmentJyutping(c.in)
@@ -55,6 +57,10 @@ func TestClassifyJyutping(t *testing.T) {
 		{"ding", "ding", false, false},
 		{"水", "水", false, false},
 		{"", "", false, false},
+		// Compact English words that happen to split into weak open syllables
+		// are too ambiguous to retry as Jyutping.
+		{"bean", "bean", false, false},
+		{"doze", "doze", false, false},
 	}
 	for _, c := range cases {
 		norm, prefix, ok := classifyJyutping(c.in)

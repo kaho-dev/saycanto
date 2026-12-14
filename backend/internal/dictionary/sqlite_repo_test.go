@@ -222,13 +222,25 @@ func TestServiceNormalizesCompactJyutpingEndToEnd(t *testing.T) {
 		// A single-syllable prefix query stays unchanged: "goi" prefix-matches the
 		// stored "goi1" in the entry list, but whole-word counting (as before) finds none.
 		{"goi", "", "m4-goi1", 0, ""},
+		// Ambiguous English words must not enter the Jyutping retry, so they
+		// return nothing instead of surfacing unrelated Cantonese entries.
+		{"bean", "", "", 0, ""},
+		{"doze", "", "", 0, ""},
 	}
 	for _, c := range cases {
 		res, err := svc.Search(ctx, SearchQuery{Query: c.query, WordType: c.wordType, Limit: 10})
 		if err != nil {
 			t.Fatalf("%q: %v", c.query, err)
 		}
-		if len(res.Entries) == 0 || res.Entries[0].ID != c.wantID {
+		if c.wantID == "" {
+			if len(res.Entries) != 0 {
+				ids := make([]string, len(res.Entries))
+				for i, e := range res.Entries {
+					ids[i] = e.ID
+				}
+				t.Errorf("%q: want no entries, got %v", c.query, ids)
+			}
+		} else if len(res.Entries) == 0 || res.Entries[0].ID != c.wantID {
 			ids := make([]string, len(res.Entries))
 			for i, e := range res.Entries {
 				ids[i] = e.ID

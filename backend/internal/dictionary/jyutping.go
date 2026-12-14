@@ -47,8 +47,11 @@ func classifyJyutping(raw string) (normalized string, prefix bool, ok bool) {
 		return raw, false, false
 	}
 	lower := strings.ToLower(raw)
+
 	var syllables []string
 	if strings.ContainsAny(lower, " \t\n") {
+		// A user-typed space makes the syllable boundaries explicit, so we trust
+		// the split and only require each field to be a valid syllable.
 		syllables = strings.Fields(lower)
 		for _, s := range syllables {
 			if !jyutpingSyllableRe.MatchString(s) {
@@ -56,7 +59,19 @@ func classifyJyutping(raw string) (normalized string, prefix bool, ok bool) {
 			}
 		}
 	} else {
+		// Compact input must be segmented. Tone digits make a compact string
+		// unambiguous; without them a full valid split is only trusted when every
+		// syllable ends in a strong final, otherwise short open syllables would
+		// let ordinary English words such as "doze" or "bean" through as a false
+		// Jyutping retry.
 		syllables = segmentJyutping(lower)
+		if !hasToneDigit(lower) {
+			for _, s := range syllables {
+				if weakJyutpingFinal(s) {
+					return raw, false, false
+				}
+			}
+		}
 	}
 	if len(syllables) < 2 {
 		return raw, false, false
@@ -71,6 +86,31 @@ func classifyJyutping(raw string) (normalized string, prefix bool, ok bool) {
 
 func hasToneDigit(s string) bool {
 	return strings.IndexAny(s, "123456") >= 0
+}
+
+// syllableFinal returns the final of a single valid Jyutping syllable: the part
+// after the initial, with any tone digit stripped.
+func syllableFinal(s string) string {
+	s = strings.TrimRight(s, "123456")
+	for _, in := range jyutpingInitials {
+		if strings.HasPrefix(s, in) {
+			return s[len(in):]
+		}
+	}
+	return s
+}
+
+// weakJyutpingFinal reports whether the syllable ends in a bare short-vowel final
+// (e, i, o, u). These are valid Jyutping but also very common in English
+// ("do", "be", "ze"), so a compact tone-less split containing one is too
+// ambiguous to retry as Jyutping. Syllabic nasals ("m", "ng") and multi-letter
+// finals are unambiguous and allowed.
+func weakJyutpingFinal(s string) bool {
+	switch syllableFinal(s) {
+	case "e", "i", "o", "u":
+		return true
+	}
+	return false
 }
 
 // segmentJyutping splits s into the fewest valid Jyutping syllables that cover

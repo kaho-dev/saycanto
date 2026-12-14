@@ -280,6 +280,27 @@ func TestServiceSearchJyutpingPrefix(t *testing.T) {
 	})
 }
 
+func TestServiceSearchDoesNotRetryAmbiguousEnglish(t *testing.T) {
+	for _, q := range []string{"bean", "doze", "water", "thank you"} {
+		var queries []SearchQuery
+		svc := NewService(&mockRepo{
+			searchFn: func(ctx context.Context, q SearchQuery) ([]Entry, error) {
+				queries = append(queries, q)
+				return nil, nil
+			},
+			countFn: func(ctx context.Context, q SearchQuery) (TypeCounts, error) {
+				return TypeCounts{}, nil
+			},
+		})
+		if _, err := svc.Search(context.Background(), SearchQuery{Query: q}); err != nil {
+			t.Fatal(err)
+		}
+		if len(queries) != 1 || queries[0].Query != q || queries[0].JyutpingPrefix {
+			t.Fatalf("%q: want a single raw search without the Jyutping prefix, got %+v", q, queries)
+		}
+	}
+}
+
 func TestServiceGetByID(t *testing.T) {
 	t.Run("rejects blank id", func(t *testing.T) {
 		svc := NewService(&mockRepo{})
