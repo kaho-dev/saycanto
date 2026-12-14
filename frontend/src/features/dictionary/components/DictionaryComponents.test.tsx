@@ -52,24 +52,26 @@ describe("dictionary components", () => {
 
     render(
       <EntryCard
-        entry={{
-          id: "m4-goi1",
-          english: ["thank you"],
-          jyutping: "m4 goi1",
-          traditional: "唔該",
-          simplified: "唔该",
-          partOfSpeech: "phrase",
-          register: "spoken",
-          classifier: "ge3 (個)",
-          notes: "Polite phrase.",
-          examples: [
-            {
-              jyutping: "m4 goi1 saai3",
-              cantonese: "唔該晒",
-              english: "thank you very much",
-            },
-          ],
-        }}
+        entries={[
+          {
+            id: "m4-goi1",
+            english: ["thank you"],
+            jyutping: "m4 goi1",
+            traditional: "唔該",
+            simplified: "唔该",
+            partOfSpeech: "phrase",
+            register: "spoken",
+            classifier: "ge3 (個)",
+            notes: "Polite phrase.",
+            examples: [
+              {
+                jyutping: "m4 goi1 saai3",
+                cantonese: "唔該晒",
+                english: "thank you very much",
+              },
+            ],
+          },
+        ]}
       />
     );
 

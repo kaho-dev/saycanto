@@ -1,0 +1,106 @@
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type { DictionaryEntry } from "../types";
+import { EntryCard } from "./EntryCard";
+
+describe("EntryCard", () => {
+  it("renders every distinct example once, skipping exact duplicates", () => {
+    const entry: DictionaryEntry = {
+      id: "m4-goi1",
+      english: ["thank you", "please"],
+      jyutping: "m4 goi1",
+      traditional: "唔該",
+      simplified: "唔该",
+      examples: [
+        {
+          jyutping: "m4 goi1, maai4 daan1.",
+          cantonese: "唔該，埋單。",
+          english: "Excuse me, check please.",
+        },
+        {
+          jyutping: "m4 goi1 bei2 bui1 seoi2 ngo5.",
+          cantonese: "唔該畀杯水我。",
+          english: "Please give me a glass of water.",
+        },
+        {
+          jyutping: "m4 goi1, maai4 daan1.",
+          cantonese: "唔該，埋單。",
+          english: "Excuse me, check please.",
+        },
+      ],
+    };
+
+    render(<EntryCard entries={[entry]} />);
+
+    expect(screen.getAllByText("Excuse me, check please.")).toHaveLength(1);
+    expect(
+      screen.getByText("Please give me a glass of water.")
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("唔該，埋單。")).toHaveLength(1);
+    expect(screen.getByText("m4 goi1, maai4 daan1.")).toBeInTheDocument();
+  });
+
+  it("groups same-character readings under one card with each reading labelled", () => {
+    const entries: DictionaryEntry[] = [
+      {
+        id: "hek3-jaak3",
+        english: ["eat"],
+        jyutping: "jaak3",
+        traditional: "吃",
+        simplified: "吃",
+        register: "spoken",
+      },
+      {
+        id: "hek3-hek3",
+        english: ["eat", "consume"],
+        jyutping: "hek3",
+        traditional: "吃",
+        simplified: "吃",
+        register: "formal",
+      },
+    ];
+
+    render(<EntryCard entries={entries} />);
+
+    expect(screen.getByText("吃")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "jaak3" })).toHaveAttribute(
+      "href",
+      "/word/hek3-jaak3"
+    );
+    expect(screen.getByRole("link", { name: "hek3" })).toHaveAttribute(
+      "href",
+      "/word/hek3-hek3"
+    );
+    expect(screen.getByText("Spoken")).toBeInTheDocument();
+    expect(screen.getByText("Formal")).toBeInTheDocument();
+  });
+
+  it("renders an ungrouped single entry as before", () => {
+    const entry: DictionaryEntry = {
+      id: "m4-goi1",
+      english: ["thank you"],
+      jyutping: "m4 goi1",
+      traditional: "唔該",
+      simplified: "唔该",
+      partOfSpeech: "expression",
+      register: "spoken",
+      examples: [
+        {
+          jyutping: "m4 goi1, maai4 daan1.",
+          cantonese: "唔該，埋單。",
+          english: "Excuse me, check please.",
+        },
+      ],
+    };
+
+    render(<EntryCard entries={[entry]} />);
+
+    expect(screen.getByRole("link", { name: "m4 goi1" })).toHaveAttribute(
+      "href",
+      "/word/m4-goi1"
+    );
+    expect(screen.getByText(/唔該 · 唔该/)).toBeInTheDocument();
+    expect(screen.getByText("thank you")).toBeInTheDocument();
+    expect(screen.getByText("Excuse me, check please.")).toBeInTheDocument();
+  });
+});

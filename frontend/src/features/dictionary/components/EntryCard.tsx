@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { CopyButton } from "@/shared/ui/CopyButton";
 import { ListenButton } from "@/shared/ui/ListenButton";
-import type { DictionaryEntry } from "../types";
+import type { DictionaryEntry, ExampleSentence } from "../types";
 import { WORD_TYPE_LABELS } from "../wordTypes";
 import { RegisterBadge } from "./RegisterBadge";
 
@@ -13,61 +13,143 @@ function typeLabel(entry: DictionaryEntry): string {
   return entry.partOfSpeech ?? "";
 }
 
-export function EntryCard({ entry }: { entry: DictionaryEntry }) {
-  return (
-    <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-indigo-300 sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-2 sm:gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <Link
-              href={`/word/${encodeURIComponent(entry.id)}`}
-              className="break-words text-xl font-bold tracking-tight text-indigo-700 hover:underline sm:text-2xl"
-            >
-              {entry.jyutping}
-            </Link>
-            <CopyButton text={entry.jyutping} label={`Jyutping ${entry.jyutping}`} />
-            <ListenButton text={entry.traditional} label={entry.traditional} />
-          </div>
-          <p className="mt-0.5 text-sm text-slate-500">
-            {entry.traditional}
-            {entry.simplified && entry.simplified !== entry.traditional
-              ? ` · ${entry.simplified}`
-              : ""}
-            {typeLabel(entry) ? ` · ${typeLabel(entry)}` : ""}
-          </p>
-        </div>
-        <RegisterBadge register={entry.register} />
-      </div>
+function exampleKey(example: ExampleSentence): string {
+  return `${example.jyutping}\u0000${example.cantonese}\u0000${example.english}`;
+}
 
+function dedupeExamples(
+  examples: ExampleSentence[] | undefined
+): ExampleSentence[] {
+  if (!examples) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const result: ExampleSentence[] = [];
+  for (const example of examples) {
+    const key = exampleKey(example);
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    result.push(example);
+  }
+  return result;
+}
+
+function charactersLabel(entry: DictionaryEntry): string {
+  if (entry.simplified && entry.simplified !== entry.traditional) {
+    return `${entry.traditional} · ${entry.simplified}`;
+  }
+  return entry.traditional;
+}
+
+function ExamplesList({ examples }: { examples: ExampleSentence[] }) {
+  if (examples.length === 0) {
+    return null;
+  }
+  return (
+    <div className="mt-3 space-y-2">
+      {examples.map((example) => (
+        <div
+          key={exampleKey(example)}
+          className="rounded-lg bg-slate-50 p-3 text-sm"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="font-medium text-indigo-900">{example.jyutping}</p>
+            <ListenButton
+              text={example.cantonese}
+              label={`example: ${example.cantonese}`}
+            />
+          </div>
+          <p className="text-slate-600">{example.cantonese}</p>
+          <p className="mt-0.5 text-slate-700">{example.english}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ReadingBody({ entry }: { entry: DictionaryEntry }) {
+  return (
+    <>
       <p className="mt-3 text-base font-medium text-slate-900">
         {entry.english.join("; ")}
       </p>
-
       {entry.classifier && (
         <p className="mt-2 text-xs text-slate-600">
           <span className="font-semibold">Classifier:</span> {entry.classifier}
         </p>
       )}
-
       {entry.notes && (
         <p className="mt-2 text-sm text-slate-600">{entry.notes}</p>
       )}
+      <ExamplesList examples={dedupeExamples(entry.examples)} />
+    </>
+  );
+}
 
-      {entry.examples && entry.examples.length > 0 && (
-        <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm">
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="font-medium text-indigo-900">
-              {entry.examples[0].jyutping}
+export function EntryCard({ entries }: { entries: DictionaryEntry[] }) {
+  const entry = entries[0];
+
+  if (entries.length === 1) {
+    return (
+      <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-indigo-300 sm:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-2 sm:gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href={`/word/${encodeURIComponent(entry.id)}`}
+                className="break-words text-xl font-bold tracking-tight text-indigo-700 hover:underline sm:text-2xl"
+              >
+                {entry.jyutping}
+              </Link>
+              <CopyButton text={entry.jyutping} label={`Jyutping ${entry.jyutping}`} />
+              <ListenButton text={entry.traditional} label={entry.traditional} />
+            </div>
+            <p className="mt-0.5 text-sm text-slate-500">
+              {charactersLabel(entry)}
+              {typeLabel(entry) ? ` · ${typeLabel(entry)}` : ""}
             </p>
-            <ListenButton
-              text={entry.examples[0].cantonese}
-              label={`example: ${entry.examples[0].cantonese}`}
-            />
           </div>
-          <p className="text-slate-600">{entry.examples[0].cantonese}</p>
-          <p className="mt-0.5 text-slate-700">{entry.examples[0].english}</p>
+          <RegisterBadge register={entry.register} />
         </div>
-      )}
+        <ReadingBody entry={entry} />
+      </article>
+    );
+  }
+
+  return (
+    <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-indigo-300 sm:p-5">
+      <h2 className="break-words text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+        {charactersLabel(entry)}
+      </h2>
+      <div className="mt-3 divide-y divide-slate-100">
+        {entries.map((reading) => (
+          <div key={reading.id} className="py-3 first:pt-0 last:pb-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href={`/word/${encodeURIComponent(reading.id)}`}
+                className="break-words text-lg font-bold tracking-tight text-indigo-700 hover:underline"
+              >
+                {reading.jyutping}
+              </Link>
+              <CopyButton
+                text={reading.jyutping}
+                label={`Jyutping ${reading.jyutping}`}
+              />
+              <ListenButton
+                text={reading.traditional}
+                label={reading.traditional}
+              />
+              <RegisterBadge register={reading.register} />
+            </div>
+            {typeLabel(reading) && (
+              <p className="mt-0.5 text-sm text-slate-500">{typeLabel(reading)}</p>
+            )}
+            <ReadingBody entry={reading} />
+          </div>
+        ))}
+      </div>
     </article>
   );
 }
