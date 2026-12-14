@@ -35,7 +35,11 @@ export interface DictionaryEntry {
   source?: "custom" | "cc-canto" | "cc-cedict";
   /** Parts of speech worked out by the importer; missing when unknown. */
   wordTypes?: WordType[];
+  /** How everyday the word is; missing for older/cached payloads. */
+  frequencyBand?: FrequencyBand;
 }
+
+export type FrequencyBand = "common" | "uncommon" | "rare" | "unknown";
 
 export interface SearchResult {
   query: string;

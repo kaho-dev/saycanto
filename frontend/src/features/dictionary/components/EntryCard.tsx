@@ -4,6 +4,7 @@ import { CopyButton } from "@/shared/ui/CopyButton";
 import { ListenButton } from "@/shared/ui/ListenButton";
 import type { DictionaryEntry, ExampleSentence } from "../types";
 import { WORD_TYPE_LABELS } from "../wordTypes";
+import { FrequencyBadge } from "./FrequencyBadge";
 import { RegisterBadge } from "./RegisterBadge";
 import { ToneColoredJyutping } from "./ToneColoredJyutping";
 
@@ -140,7 +141,10 @@ export function EntryCard({ entries }: { entries: DictionaryEntry[] }) {
               {typeLabel(entry) ? ` · ${typeLabel(entry)}` : ""}
             </p>
           </div>
-          <RegisterBadge register={entry.register} />
+          <div className="flex items-center gap-2">
+            <FrequencyBadge band={entry.frequencyBand} />
+            <RegisterBadge register={entry.register} />
+          </div>
         </div>
         <ReadingBody entry={entry} />
       </article>
@@ -170,6 +174,7 @@ export function EntryCard({ entries }: { entries: DictionaryEntry[] }) {
                 text={reading.traditional}
                 label={reading.traditional}
               />
+              <FrequencyBadge band={reading.frequencyBand} />
               <RegisterBadge register={reading.register} />
             </div>
             {typeLabel(reading) && (

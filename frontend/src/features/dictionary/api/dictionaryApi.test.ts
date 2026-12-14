@@ -34,6 +34,29 @@ describe("dictionaryApi", () => {
     });
   });
 
+  it("sends common=true only when common is true", async () => {
+    const spy = vi.spyOn(client, "apiFetch").mockResolvedValue({
+      query: "water",
+      total: 0,
+      entries: [],
+    });
+
+    await searchDictionary({ query: "water", common: true });
+    expect(spy).toHaveBeenCalledWith("/api/search?q=water&limit=20&common=true", {
+      signal: undefined,
+    });
+
+    await searchDictionary({ query: "water", common: false });
+    expect(spy).toHaveBeenCalledWith("/api/search?q=water&limit=20", {
+      signal: undefined,
+    });
+
+    await searchDictionary({ query: "water" });
+    expect(spy).toHaveBeenCalledWith("/api/search?q=water&limit=20", {
+      signal: undefined,
+    });
+  });
+
   it("calls /api/words/{id} with encoded id", async () => {
     const spy = vi.spyOn(client, "apiFetch").mockResolvedValue({
       id: "m4-goi1",
