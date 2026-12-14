@@ -1,9 +1,32 @@
+import { Fragment } from "react";
 import Link from "next/link";
 import { CopyButton } from "@/shared/ui/CopyButton";
 import { ListenButton } from "@/shared/ui/ListenButton";
 import type { DictionaryEntry, ExampleSentence } from "../types";
 import { WORD_TYPE_LABELS } from "../wordTypes";
 import { RegisterBadge } from "./RegisterBadge";
+
+/** Runs of Chinese characters (and compatibility ideographs), tagged zh-Hant when rendered. */
+const CHINESE_RUN = /[\u3400-\u9fff\uf900-\ufaff]+/g;
+
+/**
+ * Renders a mixed-language string (e.g. classifier "bui1 (杯) / zi1 (支)" or a
+ * note) so Chinese characters get lang="zh-Hant" while Jyutping/English stay untagged.
+ */
+function ChineseText({ text }: { text: string }) {
+  const parts = text.split(CHINESE_RUN);
+  const matches = text.match(CHINESE_RUN) ?? [];
+  return (
+    <>
+      {parts.map((part, i) => (
+        <Fragment key={i}>
+          {part}
+          {matches[i] ? <span lang="zh-Hant">{matches[i]}</span> : null}
+        </Fragment>
+      ))}
+    </>
+  );
+}
 
 /** "conjunction, preposition" from wordTypes, or the curated partOfSpeech when there are none. */
 function typeLabel(entry: DictionaryEntry): string {
@@ -61,7 +84,7 @@ function ExamplesList({ examples }: { examples: ExampleSentence[] }) {
               label={`example: ${example.cantonese}`}
             />
           </div>
-          <p className="text-slate-600">{example.cantonese}</p>
+          <p lang="zh-Hant" className="text-slate-600">{example.cantonese}</p>
           <p className="mt-0.5 text-slate-700">{example.english}</p>
         </div>
       ))}
@@ -77,11 +100,14 @@ function ReadingBody({ entry }: { entry: DictionaryEntry }) {
       </p>
       {entry.classifier && (
         <p className="mt-2 text-xs text-slate-600">
-          <span className="font-semibold">Classifier:</span> {entry.classifier}
+          <span className="font-semibold">Classifier:</span>{" "}
+          <ChineseText text={entry.classifier} />
         </p>
       )}
       {entry.notes && (
-        <p className="mt-2 text-sm text-slate-600">{entry.notes}</p>
+        <p className="mt-2 text-sm text-slate-600">
+          <ChineseText text={entry.notes} />
+        </p>
       )}
       <ExamplesList examples={dedupeExamples(entry.examples)} />
     </>
@@ -107,7 +133,7 @@ export function EntryCard({ entries }: { entries: DictionaryEntry[] }) {
               <ListenButton text={entry.traditional} label={entry.traditional} />
             </div>
             <p className="mt-0.5 text-sm text-slate-500">
-              {charactersLabel(entry)}
+              <span lang="zh-Hant">{charactersLabel(entry)}</span>
               {typeLabel(entry) ? ` · ${typeLabel(entry)}` : ""}
             </p>
           </div>
@@ -120,7 +146,7 @@ export function EntryCard({ entries }: { entries: DictionaryEntry[] }) {
 
   return (
     <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-indigo-300 sm:p-5">
-      <h2 className="break-words text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+      <h2 lang="zh-Hant" className="break-words text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
         {charactersLabel(entry)}
       </h2>
       <div className="mt-3 divide-y divide-slate-100">

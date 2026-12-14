@@ -68,7 +68,7 @@ export function ListenButton({
       onClick={handleListen}
       aria-label={`Listen to ${label}`}
       title={`Computer voice (${voice.name}). May differ from the Jyutping for characters with several readings.`}
-      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium transition focus:outline-none focus:ring-2 focus:ring-indigo-300 ${
+      className={`inline-flex min-h-[44px] items-center gap-1 rounded-lg border px-2.5 py-2 text-xs font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 ${
         speaking
           ? "border-indigo-300 bg-indigo-50 text-indigo-700"
           : "border-slate-200 bg-slate-50 text-slate-600 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"

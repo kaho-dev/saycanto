@@ -25,7 +25,11 @@ describe("ListenButton", () => {
     const { synth } = installSpeech([voice("David", "en-US"), tracy]);
     render(<ListenButton text="唔該" label="唔該" />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Listen to 唔該" }));
+    const button = screen.getByRole("button", { name: "Listen to 唔該" });
+    expect(button.className).toContain("focus-visible:ring-2");
+    expect(button.className).toContain("min-h-[44px]");
+
+    fireEvent.click(button);
 
     expect(synth.cancel).toHaveBeenCalled();
     expect(synth.speak).toHaveBeenCalledTimes(1);

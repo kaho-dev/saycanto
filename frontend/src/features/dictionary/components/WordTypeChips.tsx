@@ -29,7 +29,7 @@ export function WordTypeChips({
   }
 
   const chip = (selected: boolean) =>
-    `rounded-full border px-3 py-1 text-xs font-medium transition focus:outline-none focus:ring-2 focus:ring-indigo-300 ${
+    `min-h-[44px] rounded-full border px-3 py-1 text-xs font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 ${
       selected
         ? "border-indigo-500 bg-indigo-600 text-white"
         : "border-slate-200 bg-white text-slate-700 hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700"

@@ -21,6 +21,8 @@ describe("CopyButton", () => {
 
     render(<CopyButton text="m4 goi1" label="Jyutping m4 goi1" />);
     const button = screen.getByRole("button", { name: "Copy Jyutping m4 goi1" });
+    expect(button.className).toContain("focus-visible:ring-2");
+    expect(button.className).toContain("min-h-[44px]");
 
     await act(async () => {
       fireEvent.click(button);
