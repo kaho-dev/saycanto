@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { EntryCard } from "@/features/dictionary/components/EntryCard";
 import { SearchBar } from "@/features/dictionary/components/SearchBar";
 import { SuggestionChips } from "@/features/dictionary/components/SuggestionChips";
@@ -41,6 +42,14 @@ export default function HomePage() {
         <p className="mt-2 text-sm text-slate-600">
           Open-source English → Cantonese dictionary with Jyutping first.
         </p>
+        <nav className="mt-3">
+          <Link
+            href="/saved"
+            className="text-sm font-medium text-indigo-600 hover:underline"
+          >
+            Saved words
+          </Link>
+        </nav>
       </header>
 
       <SearchBar
