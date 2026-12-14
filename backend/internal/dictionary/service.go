@@ -45,6 +45,16 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 
 	limit := clampLimit(q.Limit)
 
+	// Explicit wildcards (*, ?) take a separate LIKE path over the stored
+	// English/Jyutping text. Han and wildcard-free queries fall through unchanged.
+	if isWildcardQuery(trimmed) {
+		pattern, ok := translateWildcard(trimmed)
+		if !ok {
+			return SearchResult{}, ErrInvalidPattern
+		}
+		return s.searchWildcard(ctx, trimmed, pattern, register, wordType, limit, q.Common)
+	}
+
 	// Compact and tone-less Jyutping ("mgoi", "m4goi1", "m goi", "nei hou") is
 	// normalised to spaced syllables and matched with prefix FTS so tone-less
 	// syllables find their stored toned forms. English queries are left alone.
@@ -88,6 +98,42 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 	if err != nil {
 		return SearchResult{}, err
 	}
+
+	return buildSearchResult(trimmed, wordType, entries, counts), nil
+}
+
+// searchWildcard runs the explicit-pattern search path: a parameterized, escaped
+// LIKE query with register/word-type filters, and counts consistent with it.
+func (s *serviceImpl) searchWildcard(ctx context.Context, query, pattern, register, wordType string, limit int, common bool) (SearchResult, error) {
+	wq := SearchQuery{
+		Query:           query,
+		Register:        register,
+		WordType:        wordType,
+		Limit:           limit,
+		Common:          common,
+		Wildcard:        true,
+		WildcardPattern: pattern,
+	}
+	entries, err := s.repo.Search(ctx, wq)
+	if err != nil {
+		return SearchResult{}, err
+	}
+	counts, err := s.repo.CountTypes(ctx, SearchQuery{
+		Query:           query,
+		Register:        register,
+		Common:          common,
+		Wildcard:        true,
+		WildcardPattern: pattern,
+	})
+	if err != nil {
+		return SearchResult{}, err
+	}
+	return buildSearchResult(query, wordType, entries, counts), nil
+}
+
+// buildSearchResult assembles a SearchResult from entries and counts, applying
+// the nil->empty-slice guarantee and the word-type-aware total.
+func buildSearchResult(query, wordType string, entries []Entry, counts TypeCounts) SearchResult {
 	if entries == nil {
 		entries = []Entry{}
 	}
@@ -98,14 +144,13 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 	if wordType != "" {
 		total = counts.ByType[wordType]
 	}
-
 	return SearchResult{
-		Query:      trimmed,
+		Query:      query,
 		Total:      total,
 		Entries:    entries,
 		TypeCounts: counts.ByType,
 		Untyped:    counts.Untyped,
-	}, nil
+	}
 }
 
 // GetByID validates the ID and fetches a single dictionary entry.

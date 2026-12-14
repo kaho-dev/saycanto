@@ -96,6 +96,11 @@ type SearchQuery struct {
 	// JyutpingPrefix matches the query's Latin tokens as FTS prefixes instead of
 	// whole words, so tone-less Jyutping syllables find their stored toned forms.
 	JyutpingPrefix bool
+	// Wildcard marks a query as an explicit * / ? pattern; WildcardPattern is its
+	// translated LIKE form (with literal %, _ and \ escaped). Both are empty for
+	// ordinary queries.
+	Wildcard        bool
+	WildcardPattern string
 }
 
 // SearchResult is the API response model for search requests.

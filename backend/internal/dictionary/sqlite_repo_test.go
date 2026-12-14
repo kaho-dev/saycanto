@@ -504,6 +504,134 @@ func TestInsertEntriesMissingTable(t *testing.T) {
 	}
 }
 
+func TestSQLiteRepositoryWildcardSearch(t *testing.T) {
+	db := setupEmptyDB(t)
+	seed := []Entry{
+		{ID: "seoi2", English: []string{"water"}, Jyutping: "seoi2", Traditional: "水", Simplified: "水", Register: "both", Source: SourceCustom, WordTypes: []string{"noun"}},
+		{ID: "sap1", English: []string{"wet"}, Jyutping: "sap1", Traditional: "食", Simplified: "食", Register: "spoken", Source: SourceCustom, WordTypes: []string{"adjective"}},
+		{ID: "wui2", English: []string{"wet wipes"}, Jyutping: "wui2", Traditional: "飯", Simplified: "饭", Register: "formal", Source: SourceCCCanto, WordTypes: []string{"noun"}, Frequency: 5.0},
+		{ID: "pct", English: []string{"100% done"}, Jyutping: "pct", Traditional: "啲", Simplified: "啲", Register: "spoken", WordTypes: []string{"adverb"}},
+		{ID: "underscore", English: []string{"say_canto"}, Jyutping: "under", Traditional: "嘢", Simplified: "嘢", Register: "spoken"},
+		{ID: "quoted", English: []string{`he said "hi"`}, Jyutping: "quoted", Traditional: "同", Simplified: "同", Register: "formal", WordTypes: []string{"verb"}},
+	}
+	if err := InsertEntries(context.Background(), db, seed); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(NewSQLiteRepository(db))
+	ctx := context.Background()
+
+	t.Run("question mark matches exactly one character", func(t *testing.T) {
+		res, err := svc.Search(ctx, SearchQuery{Query: "w?t", Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := idsOf(res.Entries); !reflect.DeepEqual(got, []string{"sap1"}) {
+			t.Errorf("w?t = %v, want [sap1]", got)
+		}
+		if res.Total != 1 {
+			t.Errorf("w?t total = %d, want 1", res.Total)
+		}
+		res, err = svc.Search(ctx, SearchQuery{Query: "w??t", Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Entries) != 0 {
+			t.Errorf("w??t = %v, want none", idsOf(res.Entries))
+		}
+	})
+
+	t.Run("star matches zero or more characters", func(t *testing.T) {
+		res, err := svc.Search(ctx, SearchQuery{Query: "wa*r", Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := idsOf(res.Entries); !reflect.DeepEqual(got, []string{"seoi2"}) {
+			t.Errorf("wa*r = %v, want [seoi2]", got)
+		}
+		res, err = svc.Search(ctx, SearchQuery{Query: "water*", Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := idsOf(res.Entries); !reflect.DeepEqual(got, []string{"seoi2"}) {
+			t.Errorf("water* = %v, want [seoi2]", got)
+		}
+	})
+
+	t.Run("literal percent underscore and quotes are matched literally", func(t *testing.T) {
+		res, err := svc.Search(ctx, SearchQuery{Query: "100%*", Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := idsOf(res.Entries); !reflect.DeepEqual(got, []string{"pct"}) {
+			t.Errorf("100%%* = %v, want [pct]", got)
+		}
+		res, err = svc.Search(ctx, SearchQuery{Query: "say_c?nto", Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := idsOf(res.Entries); !reflect.DeepEqual(got, []string{"underscore"}) {
+			t.Errorf("say_c?nto = %v, want [underscore]", got)
+		}
+		res, err = svc.Search(ctx, SearchQuery{Query: `*"hi"*`, Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := idsOf(res.Entries); !reflect.DeepEqual(got, []string{"quoted"}) {
+			t.Errorf("quote pattern = %v, want [quoted]", got)
+		}
+	})
+
+	t.Run("deterministic order favours curated then frequency", func(t *testing.T) {
+		res, err := svc.Search(ctx, SearchQuery{Query: "wet*", Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := idsOf(res.Entries); !reflect.DeepEqual(got, []string{"sap1", "wui2"}) {
+			t.Errorf("wet* = %v, want [sap1 wui2]", got)
+		}
+	})
+
+	t.Run("register and word type filters apply", func(t *testing.T) {
+		res, err := svc.Search(ctx, SearchQuery{Query: "wet*", Register: "formal", Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := idsOf(res.Entries); !reflect.DeepEqual(got, []string{"wui2"}) {
+			t.Errorf("wet* formal = %v, want [wui2]", got)
+		}
+		res, err = svc.Search(ctx, SearchQuery{Query: "wet*", WordType: "noun", Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := idsOf(res.Entries); !reflect.DeepEqual(got, []string{"wui2"}) {
+			t.Errorf("wet* noun = %v, want [wui2]", got)
+		}
+	})
+
+	t.Run("type counts agree with results", func(t *testing.T) {
+		res, err := svc.Search(ctx, SearchQuery{Query: "wet*", Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Total != 2 || res.TypeCounts["noun"] != 1 || res.TypeCounts["adjective"] != 1 {
+			t.Errorf("wet* result = total %d counts %v", res.Total, res.TypeCounts)
+		}
+	})
+
+	t.Run("Han and plain queries are unchanged", func(t *testing.T) {
+		res, err := svc.Search(ctx, SearchQuery{Query: "water", Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := idsOf(res.Entries); !reflect.DeepEqual(got, []string{"seoi2"}) {
+			t.Errorf("water = %v, want [seoi2]", got)
+		}
+		if _, err := svc.Search(ctx, SearchQuery{Query: "水", Limit: 50}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 func TestSQLiteRepositoryHanContainSearch(t *testing.T) {
 	db := setupEmptyDB(t)
 	seed := []Entry{

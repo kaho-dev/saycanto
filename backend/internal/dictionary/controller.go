@@ -37,7 +37,7 @@ func (c *Controller) Search(w http.ResponseWriter, r *http.Request) {
 
 	result, err := c.service.Search(r.Context(), q)
 	if err != nil {
-		if errors.Is(err, ErrInvalidInput) {
+		if errors.Is(err, ErrInvalidInput) || errors.Is(err, ErrInvalidPattern) {
 			httputil.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}

@@ -91,6 +91,30 @@ func TestControllerSearch(t *testing.T) {
 			t.Fatalf("expected 500, got %d", rec.Code)
 		}
 	})
+
+	t.Run("returns 400 on ErrInvalidPattern", func(t *testing.T) {
+		r := chi.NewRouter()
+		NewController(&mockService{
+			searchFn: func(ctx context.Context, q SearchQuery) (SearchResult, error) {
+				return SearchResult{}, ErrInvalidPattern
+			},
+		}).RegisterRoutes(r)
+
+		req := httptest.NewRequest(http.MethodGet, "/api/search?q=*", nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d", rec.Code)
+		}
+		var body map[string]string
+		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+			t.Fatalf("decode error: %v", err)
+		}
+		if body["error"] == "" {
+			t.Fatalf("expected error payload, got %+v", body)
+		}
+	})
 }
 
 func TestControllerSearchCommon(t *testing.T) {

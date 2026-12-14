@@ -3,6 +3,7 @@ package dictionary
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -337,6 +338,75 @@ func TestServiceSearchCommonOnly(t *testing.T) {
 	if gotSearch.Common || gotCount.Common {
 		t.Errorf("unfiltered search set Common: search %v count %v", gotSearch.Common, gotCount.Common)
 	}
+}
+
+func TestServiceSearchWildcard(t *testing.T) {
+	t.Run("routes wildcard query with translated pattern and filters", func(t *testing.T) {
+		var gotSearch, gotCount SearchQuery
+		repo := &mockRepo{
+			searchFn: func(ctx context.Context, q SearchQuery) ([]Entry, error) {
+				gotSearch = q
+				return []Entry{{ID: "seoi2"}}, nil
+			},
+			countFn: func(ctx context.Context, q SearchQuery) (TypeCounts, error) {
+				gotCount = q
+				return TypeCounts{Total: 1, ByType: map[string]int{"noun": 1}}, nil
+			},
+		}
+		svc := NewService(repo)
+		res, err := svc.Search(context.Background(), SearchQuery{
+			Query: "wa?er", Register: " spoken ", WordType: " noun ", Common: true, Limit: 10,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !gotSearch.Wildcard || gotSearch.WildcardPattern != "wa_er" || gotSearch.Query != "wa?er" {
+			t.Fatalf("search query = %+v", gotSearch)
+		}
+		if gotSearch.Register != "spoken" || gotSearch.WordType != "noun" || !gotSearch.Common {
+			t.Fatalf("search filters = %+v", gotSearch)
+		}
+		if !gotCount.Wildcard || gotCount.WildcardPattern != "wa_er" || gotCount.WordType != "" {
+			t.Fatalf("count query = %+v", gotCount)
+		}
+		if res.Total != 1 || res.TypeCounts["noun"] != 1 {
+			t.Fatalf("result = %+v", res)
+		}
+	})
+
+	t.Run("rejects patterns with no literal character or over length", func(t *testing.T) {
+		svc := NewService(&mockRepo{
+			searchFn: func(ctx context.Context, q SearchQuery) ([]Entry, error) {
+				t.Fatal("repo should not be called for invalid patterns")
+				return nil, nil
+			},
+		})
+		for _, q := range []string{"*", "?*", "**", "???", strings.Repeat("a", 65) + "*"} {
+			_, err := svc.Search(context.Background(), SearchQuery{Query: q})
+			if !errors.Is(err, ErrInvalidPattern) {
+				t.Errorf("%q: want ErrInvalidPattern, got %v", q, err)
+			}
+		}
+	})
+
+	t.Run("Han and plain queries stay on the normal path", func(t *testing.T) {
+		var gotSearch SearchQuery
+		svc := NewService(&mockRepo{
+			searchFn: func(ctx context.Context, q SearchQuery) ([]Entry, error) {
+				gotSearch = q
+				return []Entry{{ID: "seoi2"}}, nil
+			},
+			defaultTotal: 1,
+		})
+		for _, q := range []string{"water", "水*", "*水", "thank you"} {
+			if _, err := svc.Search(context.Background(), SearchQuery{Query: q}); err != nil {
+				t.Fatal(err)
+			}
+			if gotSearch.Wildcard {
+				t.Errorf("%q: expected non-wildcard path", q)
+			}
+		}
+	})
 }
 
 func TestServiceGetByID(t *testing.T) {

@@ -166,6 +166,9 @@ func InsertEntries(ctx context.Context, db *sql.DB, entries []Entry) error {
 
 // Search queries entries_fts using FTS5 prefix matching and joins with entries.
 func (r *SQLiteRepository) Search(ctx context.Context, q SearchQuery) ([]Entry, error) {
+	if q.Wildcard {
+		return r.searchWildcard(ctx, q)
+	}
 	ftsExpr := buildFTSQuery(q.Query)
 	if q.WordType != "" && !q.JyutpingPrefix {
 		// Filtered lists use whole words, like CountTypes, so the list matches the chip's count.
@@ -266,6 +269,51 @@ func (r *SQLiteRepository) Search(ctx context.Context, q SearchQuery) ([]Entry, 
 			return nil, err
 		}
 		entries = append(entries, extra...)
+	}
+	return entries, nil
+}
+
+// searchWildcard returns entries whose stored English or Jyutping text matches the
+// escaped LIKE pattern. Every pattern value is bound as a parameter, so literal
+// %, _ and quotes can never act as SQL wildcards or inject SQL.
+func (r *SQLiteRepository) searchWildcard(ctx context.Context, q SearchQuery) ([]Entry, error) {
+	querySQL := `
+		SELECT e.id, e.english_json, e.jyutping, e.traditional, e.simplified,
+		       e.part_of_speech, e.register, e.classifier, e.notes, e.examples_json, e.source, e.freq, e.word_types
+		FROM entries_fts f
+		JOIN entries e ON e.id = f.id
+		WHERE (f.english_text LIKE ? ESCAPE '\' OR f.jyutping LIKE ? ESCAPE '\')
+	`
+	args := []any{q.WildcardPattern, q.WildcardPattern}
+	if q.Register != "" {
+		querySQL += ` AND (e.register = ? OR e.register = 'both')`
+		args = append(args, q.Register)
+	}
+	if q.WordType != "" {
+		querySQL += ` AND instr(e.word_types, '|' || ? || '|') > 0`
+		args = append(args, q.WordType)
+	}
+	if q.Common {
+		querySQL += ` AND ` + commonFilterSQL("e.")
+	}
+	querySQL += `
+		ORDER BY
+			CASE WHEN e.source = 'custom' THEN 0 ELSE 1 END,
+			e.freq DESC,
+			CASE WHEN e.register = 'spoken' THEN 0 WHEN e.register = 'both' THEN 1 ELSE 2 END,
+			e.id ASC
+		LIMIT ?
+	`
+	args = append(args, q.Limit)
+
+	rows, err := r.db.QueryContext(ctx, querySQL, args...)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := scanEntries(rows)
+	rows.Close()
+	if err != nil {
+		return nil, err
 	}
 	return entries, nil
 }
@@ -447,6 +495,9 @@ func splitWordTypes(stored string) []string {
 // CountTypes counts the query's whole-word matches per word type in one pass. Prefix-only
 // matches ("some" for "so") are left out: they would make the counts meaningless.
 func (r *SQLiteRepository) CountTypes(ctx context.Context, q SearchQuery) (TypeCounts, error) {
+	if q.Wildcard {
+		return r.countTypesWildcard(ctx, q)
+	}
 	counts := TypeCounts{ByType: map[string]int{}}
 	cols := make([]string, 0, len(WordTypes)+2)
 	for _, t := range WordTypes { // fixed internal list, safe to inline
@@ -477,6 +528,46 @@ func (r *SQLiteRepository) CountTypes(ctx context.Context, q SearchQuery) (TypeC
 			WHERE entries_fts MATCH ?`
 		args = []any{ftsExpr}
 	}
+	if q.Register != "" {
+		querySQL += ` AND (e.register = ? OR e.register = 'both')`
+		args = append(args, q.Register)
+	}
+	if q.Common {
+		querySQL += ` AND ` + commonFilterSQL("e.")
+	}
+	values := make([]int, len(WordTypes)+2)
+	dest := make([]any, len(values))
+	for i := range values {
+		dest[i] = &values[i]
+	}
+	if err := r.db.QueryRowContext(ctx, querySQL, args...).Scan(dest...); err != nil {
+		return TypeCounts{}, err
+	}
+	for i, t := range WordTypes {
+		if values[i] > 0 {
+			counts.ByType[t] = values[i]
+		}
+	}
+	counts.Untyped = values[len(WordTypes)]
+	counts.Total = values[len(WordTypes)+1]
+	return counts, nil
+}
+
+// countTypesWildcard counts the wildcard query's matches per word type with the
+// same WHERE as searchWildcard, so total / typeCounts / untyped agree with the
+// returned entries. Like CountTypes, the WordType filter is ignored.
+func (r *SQLiteRepository) countTypesWildcard(ctx context.Context, q SearchQuery) (TypeCounts, error) {
+	counts := TypeCounts{ByType: map[string]int{}}
+	cols := make([]string, 0, len(WordTypes)+2)
+	for _, t := range WordTypes { // fixed internal list, safe to inline
+		cols = append(cols, `COALESCE(SUM(instr(e.word_types, '|`+t+`|') > 0), 0)`)
+	}
+	cols = append(cols, `COALESCE(SUM(e.word_types = ''), 0)`, `COUNT(*)`)
+
+	querySQL := `SELECT ` + strings.Join(cols, ", ") + `
+		FROM entries_fts f JOIN entries e ON e.id = f.id
+		WHERE (f.english_text LIKE ? ESCAPE '\' OR f.jyutping LIKE ? ESCAPE '\')`
+	args := []any{q.WildcardPattern, q.WildcardPattern}
 	if q.Register != "" {
 		querySQL += ` AND (e.register = ? OR e.register = 'both')`
 		args = append(args, q.Register)
