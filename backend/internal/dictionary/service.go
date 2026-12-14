@@ -50,9 +50,10 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 	// syllables find their stored toned forms. English queries are left alone.
 	normalized, jyutpingPrefix, isJyutping := classifyJyutping(trimmed)
 
-	// Short ASCII queries ("a", "and", "to") match so many English words that
-	// prefix ranking and type counting get slow. They take a fast path: exact
-	// meanings first, prefix as a fallback, and no type-count breakdown.
+	// Short ASCII queries ("a", "to") match so many English words that prefix
+	// ranking and type counting get slow. They take a fast path: exact meanings
+	// first, prefix as a fallback, and the type-count breakdown is derived from
+	// the entries actually returned (not from a full whole-word scan).
 	short := isShortASCIIQuery(trimmed) && wordType == ""
 
 	// Search the query exactly as typed first, so normal English queries behave
@@ -97,9 +98,11 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 
 	var counts TypeCounts
 	if short {
-		// The type breakdown would scan every whole-word match of a common word,
-		// so short queries skip it and report the entries they actually return.
-		counts = TypeCounts{Total: len(entries)}
+		// A whole-word type-count scan of a common word is the slow part, so short
+		// queries skip it and derive the breakdown from the entries they returned.
+		// This keeps total, typeCounts and untyped consistent with each other and
+		// with the returned scope.
+		counts = typeCountsFromEntries(entries)
 	} else {
 		counts, err = s.repo.CountTypes(ctx, SearchQuery{
 			Query:          effectiveQuery,
@@ -176,6 +179,25 @@ func (s *serviceImpl) ListWords(ctx context.Context, q ListQuery) (ListResult, e
 		Offset:  offset,
 		Entries: entries,
 	}, nil
+}
+
+// typeCountsFromEntries counts the entries' word types the same way CountTypes
+// counts rows: each entry is counted once in Total, once in Untyped when it has no
+// word types, and once per word type it has. It is used for short queries, whose
+// returned entries (at most the limit) are a cheap, truthful substitute for the
+// expensive whole-word type-count scan.
+func typeCountsFromEntries(entries []Entry) TypeCounts {
+	counts := TypeCounts{ByType: map[string]int{}, Total: len(entries)}
+	for _, e := range entries {
+		if len(e.WordTypes) == 0 {
+			counts.Untyped++
+			continue
+		}
+		for _, t := range e.WordTypes {
+			counts.ByType[t]++
+		}
+	}
+	return counts
 }
 
 func clampLimit(limit int) int {

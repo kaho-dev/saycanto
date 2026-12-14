@@ -219,9 +219,9 @@ func TestServiceNormalizesCompactJyutpingEndToEnd(t *testing.T) {
 		{"nei hou", "", "nei5-hou2", 1, "interjection"},
 		{"nei5 hou2", "", "nei5-hou2", 1, "interjection"},
 		{"water", "", "seoi2", 1, "noun"},
-		// A single-syllable Jyutping query is short, so it skips type counting and
-		// reports the prefix matches it returned.
-		{"goi", "", "m4-goi1", 1, ""},
+		// A single-syllable prefix query stays unchanged: "goi" prefix-matches the
+		// stored "goi1" in the entry list, but whole-word counting (as before) finds none.
+		{"goi", "", "m4-goi1", 0, ""},
 		// Ambiguous English words must not enter the Jyutping retry, so they
 		// return nothing instead of surfacing unrelated Cantonese entries.
 		{"bean", "", "", 0, ""},
@@ -656,9 +656,11 @@ func TestSQLiteRepositorySearchExact(t *testing.T) {
 	}
 }
 
-// A short English query returns its exact meanings and skips the type-count
-// breakdown, so the list, total and counts stay fast and consistent with each
-// other. A short query with no exact meaning falls back to prefix matching.
+// A 1-2 character English query returns its exact meanings and skips the
+// type-count breakdown, deriving the breakdown from the entries it returned, so
+// the list, total and counts stay fast and consistent with each other. A short
+// query with no exact meaning falls back to prefix matching, while a 3+ character
+// query keeps the full whole-word type count.
 func TestShortQueryCountConsistency(t *testing.T) {
 	db := setupEmptyDB(t)
 	seed := []Entry{
@@ -668,6 +670,7 @@ func TestShortQueryCountConsistency(t *testing.T) {
 		{ID: "tung4", English: []string{"and"}, Jyutping: "tung4", Traditional: "同", Simplified: "同", WordTypes: []string{"conjunction"}},
 		{ID: "seoi2", English: []string{"water"}, Jyutping: "seoi2", Traditional: "水", Simplified: "水", WordTypes: []string{"noun"}},
 		{ID: "di1", English: []string{"some"}, Jyutping: "di1", Traditional: "啲", Simplified: "啲", WordTypes: []string{"classifier"}},
+		{ID: "jat1", English: []string{"a"}, Jyutping: "jat1", Traditional: "一", Simplified: "一"},
 	}
 	if err := InsertEntries(context.Background(), db, seed); err != nil {
 		t.Fatal(err)
@@ -675,24 +678,38 @@ func TestShortQueryCountConsistency(t *testing.T) {
 	svc := NewService(NewSQLiteRepository(db))
 	ctx := context.Background()
 
+	// "to" is short: only the exact meaning "to" matches, so "to go" stays out and
+	// the breakdown is derived from the returned entry.
 	res, err := svc.Search(ctx, SearchQuery{Query: "to", Limit: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// "to" is short: only the exact meaning "to" matches, so "to go" and "today" stay out.
 	if len(res.Entries) != 1 || res.Entries[0].ID != "dou3" {
 		t.Errorf("to: want [dou3], got %+v", idsOf(res.Entries))
 	}
-	if res.Total != 1 || len(res.TypeCounts) != 0 || res.Untyped != 0 {
-		t.Errorf("to: total/typeCounts/untyped = %d/%v/%d, want 1/{}/0", res.Total, res.TypeCounts, res.Untyped)
+	if res.Total != 1 || res.TypeCounts["preposition"] != 1 || res.Untyped != 0 {
+		t.Errorf("to: total/typeCounts/untyped = %d/%v/%d, want 1/{preposition:1}/0", res.Total, res.TypeCounts, res.Untyped)
 	}
 
+	// "a" is a 1-character short query: exact match, derived breakdown, untyped.
+	res, err = svc.Search(ctx, SearchQuery{Query: "a", Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Entries) != 1 || res.Entries[0].ID != "jat1" {
+		t.Errorf("a: want [jat1], got %+v", idsOf(res.Entries))
+	}
+	if res.Total != 1 || res.Untyped != 1 || len(res.TypeCounts) != 0 {
+		t.Errorf("a: total/typeCounts/untyped = %d/%v/%d, want 1/{}/1", res.Total, res.TypeCounts, res.Untyped)
+	}
+
+	// "and" is 3 characters, so it keeps the full whole-word type count.
 	res, err = svc.Search(ctx, SearchQuery{Query: "and", Limit: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Entries) != 1 || res.Entries[0].ID != "tung4" || res.Total != 1 {
-		t.Errorf("and: want [tung4] total 1, got %+v total %d", idsOf(res.Entries), res.Total)
+	if len(res.Entries) != 1 || res.Entries[0].ID != "tung4" || res.Total != 1 || res.TypeCounts["conjunction"] != 1 {
+		t.Errorf("and: want [tung4] total 1 conjunction 1, got %+v total %d counts %v", idsOf(res.Entries), res.Total, res.TypeCounts)
 	}
 
 	// A short query with no exact meaning falls back to prefix matching.
@@ -700,8 +717,8 @@ func TestShortQueryCountConsistency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Entries) != 1 || res.Entries[0].ID != "seoi2" || res.Total != 1 {
-		t.Errorf("wa: want [seoi2] total 1 via prefix fallback, got %+v total %d", idsOf(res.Entries), res.Total)
+	if len(res.Entries) != 1 || res.Entries[0].ID != "seoi2" || res.Total != 1 || res.TypeCounts["noun"] != 1 {
+		t.Errorf("wa: want [seoi2] total 1 noun 1 via prefix fallback, got %+v total %d", idsOf(res.Entries), res.Total)
 	}
 
 	// A single-syllable Jyutping query keeps prefix behaviour, so "di" finds the
@@ -710,7 +727,44 @@ func TestShortQueryCountConsistency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Entries) != 1 || res.Entries[0].ID != "di1" || res.Total != 1 {
-		t.Errorf("di: want [di1] total 1 via prefix fallback, got %+v total %d", idsOf(res.Entries), res.Total)
+	if len(res.Entries) != 1 || res.Entries[0].ID != "di1" || res.Total != 1 || res.TypeCounts["classifier"] != 1 {
+		t.Errorf("di: want [di1] total 1 classifier 1 via prefix fallback, got %+v total %d", idsOf(res.Entries), res.Total)
+	}
+}
+
+// A toned single-syllable Jyutping query is not a short English query, so it keeps
+// prefix matching: a standalone entry ("m4") must not shadow the longer words that
+// start with it ("m4 goi1").
+func TestTonedJyutpingKeepsPrefixMatching(t *testing.T) {
+	db := setupEmptyDB(t)
+	seed := []Entry{
+		{ID: "m4", English: []string{"not"}, Jyutping: "m4", Traditional: "唔", Simplified: "唔", WordTypes: []string{"adverb"}},
+		{ID: "m4-goi1", English: []string{"thank you"}, Jyutping: "m4 goi1", Traditional: "唔該", Simplified: "唔该", WordTypes: []string{"expression"}},
+	}
+	if err := InsertEntries(context.Background(), db, seed); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(NewSQLiteRepository(db))
+	ctx := context.Background()
+
+	res, err := svc.Search(ctx, SearchQuery{Query: "m4", Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Entries) != 2 || res.Entries[0].ID != "m4" || res.Entries[1].ID != "m4-goi1" {
+		t.Errorf("m4: want [m4 m4-goi1], got %+v", idsOf(res.Entries))
+	}
+	if res.Total != 2 || res.TypeCounts["adverb"] != 1 || res.TypeCounts["expression"] != 1 {
+		t.Errorf("m4: counts = total %d %v, want total 2 with adverb 1 and expression 1", res.Total, res.TypeCounts)
+	}
+
+	// The tone-less form "m" is short, has no exact meaning, so it prefix-matches
+	// the same entries.
+	res, err = svc.Search(ctx, SearchQuery{Query: "m", Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Entries) != 2 || res.Entries[0].ID != "m4" || res.Entries[1].ID != "m4-goi1" {
+		t.Errorf("m: want [m4 m4-goi1], got %+v", idsOf(res.Entries))
 	}
 }

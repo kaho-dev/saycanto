@@ -302,27 +302,27 @@ func TestServiceSearchDoesNotRetryAmbiguousEnglish(t *testing.T) {
 }
 
 func TestServiceSearchShortQueryFastPath(t *testing.T) {
-	t.Run("exact match skips the type count", func(t *testing.T) {
+	t.Run("exact match skips the type count and derives it from entries", func(t *testing.T) {
 		var searches []SearchQuery
 		svc := NewService(&mockRepo{
 			searchFn: func(ctx context.Context, q SearchQuery) ([]Entry, error) {
 				searches = append(searches, q)
-				return []Entry{{ID: "tung4", Jyutping: "tung4"}}, nil
+				return []Entry{{ID: "dou3", Jyutping: "dou3", WordTypes: []string{"preposition"}}}, nil
 			},
 			countFn: func(ctx context.Context, q SearchQuery) (TypeCounts, error) {
 				t.Fatal("CountTypes should be skipped for a short query")
 				return TypeCounts{}, nil
 			},
 		})
-		res, err := svc.Search(context.Background(), SearchQuery{Query: "and"})
+		res, err := svc.Search(context.Background(), SearchQuery{Query: "to"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(searches) != 1 || !searches[0].ExactOnly {
 			t.Fatalf("want one exact-only search, got %+v", searches)
 		}
-		if res.Total != 1 || res.TypeCounts == nil || len(res.TypeCounts) != 0 || res.Untyped != 0 {
-			t.Fatalf("short query should skip type counts: %+v", res)
+		if res.Total != 1 || res.TypeCounts["preposition"] != 1 || res.Untyped != 0 {
+			t.Fatalf("short query should derive type counts from returned entries: %+v", res)
 		}
 	})
 
@@ -334,7 +334,7 @@ func TestServiceSearchShortQueryFastPath(t *testing.T) {
 				if q.ExactOnly {
 					return nil, nil
 				}
-				return []Entry{{ID: "m4-goi1", Jyutping: "m4 goi1"}}, nil
+				return []Entry{{ID: "m4-goi1", Jyutping: "m4 goi1", WordTypes: []string{"expression"}}}, nil
 			},
 			countFn: func(ctx context.Context, q SearchQuery) (TypeCounts, error) {
 				t.Fatal("CountTypes should be skipped for a short query")
@@ -348,31 +348,33 @@ func TestServiceSearchShortQueryFastPath(t *testing.T) {
 		if len(searches) != 2 || !searches[0].ExactOnly || searches[1].ExactOnly {
 			t.Fatalf("want exact-only then prefix search, got %+v", searches)
 		}
-		if res.Total != 1 || len(res.Entries) != 1 {
+		if res.Total != 1 || len(res.Entries) != 1 || res.TypeCounts["expression"] != 1 {
 			t.Fatalf("unexpected result: %+v", res)
 		}
 	})
 
 	t.Run("3+ character query keeps the type count", func(t *testing.T) {
-		var countCalled bool
-		svc := NewService(&mockRepo{
-			searchFn: func(ctx context.Context, q SearchQuery) ([]Entry, error) {
-				if q.ExactOnly {
-					t.Fatal("water is not a short query and must not go exact-only")
-				}
-				return []Entry{{ID: "seoi2", Jyutping: "seoi2"}}, nil
-			},
-			countFn: func(ctx context.Context, q SearchQuery) (TypeCounts, error) {
-				countCalled = true
-				return TypeCounts{Total: 1, ByType: map[string]int{"noun": 1}}, nil
-			},
-		})
-		res, err := svc.Search(context.Background(), SearchQuery{Query: "water"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !countCalled || res.TypeCounts["noun"] != 1 {
-			t.Fatalf("water should keep type counts: %+v", res)
+		for _, q := range []string{"and", "but", "water"} {
+			var countCalled bool
+			svc := NewService(&mockRepo{
+				searchFn: func(ctx context.Context, q SearchQuery) ([]Entry, error) {
+					if q.ExactOnly {
+						t.Fatalf("%s is not a short query and must not go exact-only", q.Query)
+					}
+					return []Entry{{ID: "seoi2", Jyutping: "seoi2"}}, nil
+				},
+				countFn: func(ctx context.Context, q SearchQuery) (TypeCounts, error) {
+					countCalled = true
+					return TypeCounts{Total: 1, ByType: map[string]int{"noun": 1}}, nil
+				},
+			})
+			res, err := svc.Search(context.Background(), SearchQuery{Query: q})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !countCalled || res.TypeCounts["noun"] != 1 {
+				t.Fatalf("%q should keep type counts: %+v", q, res)
+			}
 		}
 	})
 }
@@ -486,7 +488,7 @@ func TestServiceSearchWordTypes(t *testing.T) {
 	}
 	svc := NewService(repo)
 
-	res, err := svc.Search(context.Background(), SearchQuery{Query: "however", WordType: " Conjunction "})
+	res, err := svc.Search(context.Background(), SearchQuery{Query: "but", WordType: " Conjunction "})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -497,12 +499,12 @@ func TestServiceSearchWordTypes(t *testing.T) {
 		t.Errorf("result = %+v", res)
 	}
 
-	res, _ = svc.Search(context.Background(), SearchQuery{Query: "however"})
+	res, _ = svc.Search(context.Background(), SearchQuery{Query: "but"})
 	if res.Total != 40 {
 		t.Errorf("unfiltered total = %d, want 40", res.Total)
 	}
 
-	if _, err := svc.Search(context.Background(), SearchQuery{Query: "however", WordType: "gerund"}); !errors.Is(err, ErrInvalidInput) {
+	if _, err := svc.Search(context.Background(), SearchQuery{Query: "but", WordType: "gerund"}); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("want ErrInvalidInput, got %v", err)
 	}
 	if _, err := svc.ListWords(context.Background(), ListQuery{WordType: "gerund"}); !errors.Is(err, ErrInvalidInput) {
@@ -510,7 +512,7 @@ func TestServiceSearchWordTypes(t *testing.T) {
 	}
 
 	repo.countFn = func(ctx context.Context, q SearchQuery) (TypeCounts, error) { return TypeCounts{}, errors.New("boom") }
-	if _, err := svc.Search(context.Background(), SearchQuery{Query: "however"}); err == nil {
+	if _, err := svc.Search(context.Background(), SearchQuery{Query: "but"}); err == nil {
 		t.Error("want count error")
 	}
 }

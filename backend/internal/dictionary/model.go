@@ -69,8 +69,8 @@ type SearchQuery struct {
 	// whole words, so tone-less Jyutping syllables find their stored toned forms.
 	JyutpingPrefix bool
 	// ExactOnly matches only entries whose meaning exactly equals the query (a
-	// gloss key, whole Jyutping, or headword), skipping FTS prefix/whole-word
-	// matching. Short ASCII queries use it so common words stay fast.
+	// gloss key, whole Jyutping, or headword), found through an FTS whole-word
+	// candidate lookup. Short ASCII queries use it so common words stay fast.
 	ExactOnly bool
 }
 
