@@ -67,9 +67,10 @@ describe("word types in the card, API and search hook", () => {
     const { rerender } = render(
       <EntryCard entries={[{ ...base, id: "tung4", wordTypes: ["preposition", "conjunction"], partOfSpeech: "conjunction" }]} />
     );
-    expect(screen.getByText("同 · preposition, conjunction")).toBeInTheDocument();
+    expect(screen.getByText("同")).toHaveAttribute("lang", "zh-Hant");
+    expect(screen.getByText(/preposition, conjunction/)).toBeInTheDocument();
     rerender(<EntryCard entries={[{ ...base, id: "tung4-b", partOfSpeech: "conjunction" }]} />);
-    expect(screen.getByText("同 · conjunction")).toBeInTheDocument();
+    expect(screen.getByText(/conjunction/)).toBeInTheDocument();
   });
 
   it("sends the word type as ?type=", async () => {

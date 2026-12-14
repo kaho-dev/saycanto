@@ -41,6 +41,17 @@ describe("dictionary components", () => {
       target: { value: "spoken" },
     });
     expect(onRegisterChange).toHaveBeenCalledWith("spoken");
+
+    expect(screen.getByLabelText("Search dictionary")).toHaveAttribute(
+      "type",
+      "search"
+    );
+    expect(
+      screen.getByLabelText("Search dictionary").className
+    ).toContain("focus:ring-2");
+    expect(screen.getByLabelText("Filter by register").className).toContain(
+      "focus:ring-2"
+    );
   });
 
   it("renders EntryCard with Jyutping-first layout, copy button, simplified variant, classifier, notes, and example", async () => {
@@ -97,6 +108,11 @@ describe("dictionary components", () => {
 
     const waterChip = screen.getByRole("button", { name: "water" });
     expect(waterChip).toHaveAttribute("aria-pressed", "true");
+    expect(waterChip.className).toContain("focus-visible:ring-2");
+    expect(waterChip.className).toContain("min-h-[44px]");
+    expect(
+      screen.getByRole("group", { name: "Quick search suggestions" })
+    ).toBeInTheDocument();
 
     const thankChip = screen.getByRole("button", { name: "thank you" });
     expect(thankChip).toHaveAttribute("aria-pressed", "false");

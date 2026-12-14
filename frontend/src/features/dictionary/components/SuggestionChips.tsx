@@ -22,6 +22,7 @@ export function SuggestionChips({
 
   return (
     <div
+      role="group"
       className="mt-3 flex flex-wrap items-center gap-2"
       aria-label="Quick search suggestions"
     >
@@ -34,7 +35,7 @@ export function SuggestionChips({
             type="button"
             onClick={() => onSelect(term)}
             aria-pressed={isActive}
-            className={`rounded-full border px-3 py-1 text-xs font-medium transition focus:outline-none focus:ring-2 focus:ring-indigo-300 ${
+            className={`min-h-[44px] rounded-full border px-3 py-1 text-xs font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 ${
               isActive
                 ? "border-indigo-500 bg-indigo-50 text-indigo-700"
                 : "border-slate-200 bg-white text-slate-700 hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700"

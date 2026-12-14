@@ -75,6 +75,34 @@ describe("EntryCard", () => {
     expect(screen.getByText("Formal")).toBeInTheDocument();
   });
 
+  it("tags Chinese characters and example Cantonese with zh-Hant, but not Jyutping or English", () => {
+    const entry: DictionaryEntry = {
+      id: "m4-goi1",
+      english: ["thank you"],
+      jyutping: "m4 goi1",
+      traditional: "唔該",
+      simplified: "唔该",
+      examples: [
+        {
+          jyutping: "m4 goi1, maai4 daan1.",
+          cantonese: "唔該，埋單。",
+          english: "Excuse me, check please.",
+        },
+      ],
+    };
+
+    render(<EntryCard entries={[entry]} />);
+
+    expect(screen.getByText("唔該 · 唔该")).toHaveAttribute("lang", "zh-Hant");
+    expect(screen.getByText("唔該，埋單。")).toHaveAttribute("lang", "zh-Hant");
+    expect(screen.getByRole("link", { name: "m4 goi1" })).not.toHaveAttribute(
+      "lang"
+    );
+    expect(
+      screen.getByText("Excuse me, check please.")
+    ).not.toHaveAttribute("lang");
+  });
+
   it("renders an ungrouped single entry as before", () => {
     const entry: DictionaryEntry = {
       id: "m4-goi1",

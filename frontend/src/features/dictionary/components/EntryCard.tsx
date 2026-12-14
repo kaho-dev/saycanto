@@ -61,7 +61,7 @@ function ExamplesList({ examples }: { examples: ExampleSentence[] }) {
               label={`example: ${example.cantonese}`}
             />
           </div>
-          <p className="text-slate-600">{example.cantonese}</p>
+          <p lang="zh-Hant" className="text-slate-600">{example.cantonese}</p>
           <p className="mt-0.5 text-slate-700">{example.english}</p>
         </div>
       ))}
@@ -107,7 +107,7 @@ export function EntryCard({ entries }: { entries: DictionaryEntry[] }) {
               <ListenButton text={entry.traditional} label={entry.traditional} />
             </div>
             <p className="mt-0.5 text-sm text-slate-500">
-              {charactersLabel(entry)}
+              <span lang="zh-Hant">{charactersLabel(entry)}</span>
               {typeLabel(entry) ? ` · ${typeLabel(entry)}` : ""}
             </p>
           </div>
@@ -120,7 +120,7 @@ export function EntryCard({ entries }: { entries: DictionaryEntry[] }) {
 
   return (
     <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-indigo-300 sm:p-5">
-      <h2 className="break-words text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+      <h2 lang="zh-Hant" className="break-words text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
         {charactersLabel(entry)}
       </h2>
       <div className="mt-3 divide-y divide-slate-100">
