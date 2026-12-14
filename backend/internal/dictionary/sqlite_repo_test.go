@@ -504,6 +504,87 @@ func TestInsertEntriesMissingTable(t *testing.T) {
 	}
 }
 
+func TestSQLiteRepositoryHanContainSearch(t *testing.T) {
+	db := setupEmptyDB(t)
+	seed := []Entry{
+		{ID: "goi1", English: []string{"should"}, Jyutping: "goi1", Traditional: "該", Simplified: "该", Register: "formal"},
+		{ID: "m4-goi1", English: []string{"thank you"}, Jyutping: "m4 goi1", Traditional: "唔該", Simplified: "唔该", Register: "spoken", WordTypes: []string{"expression"}},
+		{ID: "jing1-goi1", English: []string{"ought to"}, Jyutping: "jing1 goi1", Traditional: "應該", Simplified: "应该", Register: "spoken", WordTypes: []string{"verb"}},
+		{ID: "seoi2", English: []string{"water"}, Jyutping: "seoi2", Traditional: "水", Simplified: "水", Register: "both"},
+	}
+	if err := InsertEntries(context.Background(), db, seed); err != nil {
+		t.Fatal(err)
+	}
+	repo := NewSQLiteRepository(db)
+	ctx := context.Background()
+
+	// A single character returns its exact/prefix headword first, then words
+	// containing it below.
+	got, err := repo.Search(ctx, SearchQuery{Query: "該", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].ID != "goi1" {
+		t.Fatalf("該: want [goi1 ...contained...] (3), got %+v", idsOf(got))
+	}
+	seen := map[string]bool{}
+	for _, e := range got[1:] {
+		seen[e.ID] = true
+	}
+	if !seen["m4-goi1"] || !seen["jing1-goi1"] {
+		t.Fatalf("該: containment missing 唔該/應該: %+v", idsOf(got))
+	}
+
+	// A multi-character Han query still ranks the exact word first.
+	got, err = repo.Search(ctx, SearchQuery{Query: "唔該", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != "m4-goi1" {
+		t.Fatalf("唔該: want [m4-goi1], got %+v", idsOf(got))
+	}
+
+	// Non-Han queries keep their FTS-only behaviour.
+	if got, _ := repo.Search(ctx, SearchQuery{Query: "water", Limit: 10}); len(got) != 1 || got[0].ID != "seoi2" {
+		t.Fatalf("water: want [seoi2], got %+v", idsOf(got))
+	}
+
+	// The count reflects containment matches too.
+	counts, err := repo.CountTypes(ctx, SearchQuery{Query: "該"})
+	if err != nil || counts.Total != 3 {
+		t.Fatalf("該 count = %+v err %v", counts, err)
+	}
+}
+
+// Quoting and special characters are bound as parameters in the fallback, so
+// they cannot inject SQL or break the query.
+func TestSQLiteRepositoryHanContainParameterized(t *testing.T) {
+	db := setupEmptyDB(t)
+	seed := []Entry{
+		{ID: "m4-goi1", English: []string{"thank you"}, Jyutping: "m4 goi1", Traditional: "唔該", Simplified: "唔该", Register: "spoken"},
+	}
+	if err := InsertEntries(context.Background(), db, seed); err != nil {
+		t.Fatal(err)
+	}
+	repo := NewSQLiteRepository(db)
+	for _, q := range []string{`該`, `該' OR '1'='1`, `該" OR "x"="x`, `該; DROP TABLE entries;--`, `該%_`} {
+		if _, err := repo.Search(context.Background(), SearchQuery{Query: q, Limit: 10}); err != nil {
+			t.Fatalf("%q: %v", q, err)
+		}
+		if _, err := repo.CountTypes(context.Background(), SearchQuery{Query: q}); err != nil {
+			t.Fatalf("count %q: %v", q, err)
+		}
+	}
+}
+
+func idsOf(entries []Entry) []string {
+	ids := make([]string, len(entries))
+	for i, e := range entries {
+		ids[i] = e.ID
+	}
+	return ids
+}
+
 func TestCountTypesIgnoresPrefixMatches(t *testing.T) {
 	db := setupEmptyDB(t)
 	seed := []Entry{

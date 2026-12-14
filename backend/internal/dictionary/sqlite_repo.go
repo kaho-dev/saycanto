@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 )
 
 // senseRankPenalty is the Zipf-point cost per position the matching meaning sits down an entry's list.
@@ -237,9 +238,79 @@ func (r *SQLiteRepository) Search(ctx context.Context, q SearchQuery) ([]Entry, 
 	if err != nil {
 		return nil, err
 	}
+	entries, err := scanEntries(rows)
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+
+	// Character-in-word fallback for Han queries: a lone character only FTS-prefix
+	// matches words that start with it, so learners searching 該 miss 唔該 and 應該.
+	// Below any exact/prefix matches, add words that merely contain the character.
+	if isHanOnly(q.Query) && len(entries) < q.Limit {
+		exclude := make(map[string]bool, len(entries))
+		for _, e := range entries {
+			exclude[e.ID] = true
+		}
+		extra, err := r.searchContained(ctx, q, exclude, q.Limit-len(entries))
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, extra...)
+	}
+	return entries, nil
+}
+
+// searchContained returns entries whose traditional or simplified headword contains
+// the query as a substring. It is the bounded character-in-word fallback for Han
+// queries, run only below exact/prefix matches, so any ID already returned is skipped.
+func (r *SQLiteRepository) searchContained(ctx context.Context, q SearchQuery, exclude map[string]bool, limit int) ([]Entry, error) {
+	querySQL := `
+		SELECT id, english_json, jyutping, traditional, simplified,
+		       part_of_speech, register, classifier, notes, examples_json, source, word_types
+		FROM entries
+		WHERE (instr(traditional, ?) > 0 OR instr(simplified, ?) > 0)
+	`
+	args := []any{q.Query, q.Query}
+	if q.Register != "" {
+		querySQL += ` AND (register = ? OR register = 'both')`
+		args = append(args, q.Register)
+	}
+	if q.WordType != "" {
+		querySQL += ` AND instr(word_types, '|' || ? || '|') > 0`
+		args = append(args, q.WordType)
+	}
+	querySQL += `
+		ORDER BY
+			CASE WHEN source = 'custom' THEN 0 ELSE 1 END,
+			freq DESC,
+			CASE WHEN register = 'spoken' THEN 0 WHEN register = 'both' THEN 1 ELSE 2 END,
+			id ASC
+		LIMIT ?
+	`
+	args = append(args, limit+len(exclude))
+
+	rows, err := r.db.QueryContext(ctx, querySQL, args...)
+	if err != nil {
+		return nil, err
+	}
 	defer rows.Close()
 
-	return scanEntries(rows)
+	var out []Entry
+	for rows.Next() && len(out) < limit {
+		e, err := scanEntry(rows)
+		if err != nil {
+			return nil, err
+		}
+		if exclude[e.ID] {
+			continue
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // List returns a paginated slice of dictionary entries and the total matching entry count.
@@ -364,23 +435,35 @@ func splitWordTypes(stored string) []string {
 // matches ("some" for "so") are left out: they would make the counts meaningless.
 func (r *SQLiteRepository) CountTypes(ctx context.Context, q SearchQuery) (TypeCounts, error) {
 	counts := TypeCounts{ByType: map[string]int{}}
-	ftsExpr := buildFTSWholeWordQuery(q.Query)
-	if q.JyutpingPrefix {
-		// Tone-less Jyutping must prefix-match the stored toned forms ("m" -> "m4").
-		ftsExpr = buildFTSQuery(q.Query)
-	}
-	if ftsExpr == "" {
-		return counts, nil
-	}
 	cols := make([]string, 0, len(WordTypes)+2)
 	for _, t := range WordTypes { // fixed internal list, safe to inline
 		cols = append(cols, `COALESCE(SUM(instr(e.word_types, '|`+t+`|') > 0), 0)`)
 	}
 	cols = append(cols, `COALESCE(SUM(e.word_types = ''), 0)`, `COUNT(*)`)
-	querySQL := `SELECT ` + strings.Join(cols, ", ") + `
-		FROM entries_fts f JOIN entries e ON e.id = f.id
-		WHERE entries_fts MATCH ?`
-	args := []any{ftsExpr}
+
+	var querySQL string
+	var args []any
+	if isHanOnly(q.Query) {
+		// Han queries count containment matches, matching the Search fallback, so
+		// total and type counts agree with the entries returned.
+		querySQL = `SELECT ` + strings.Join(cols, ", ") + `
+			FROM entries e
+			WHERE (instr(e.traditional, ?) > 0 OR instr(e.simplified, ?) > 0)`
+		args = []any{q.Query, q.Query}
+	} else {
+		ftsExpr := buildFTSWholeWordQuery(q.Query)
+		if q.JyutpingPrefix {
+			// Tone-less Jyutping must prefix-match the stored toned forms ("m" -> "m4").
+			ftsExpr = buildFTSQuery(q.Query)
+		}
+		if ftsExpr == "" {
+			return counts, nil
+		}
+		querySQL = `SELECT ` + strings.Join(cols, ", ") + `
+			FROM entries_fts f JOIN entries e ON e.id = f.id
+			WHERE entries_fts MATCH ?`
+		args = []any{ftsExpr}
+	}
 	if q.Register != "" {
 		querySQL += ` AND (e.register = ? OR e.register = 'both')`
 		args = append(args, q.Register)
@@ -441,6 +524,22 @@ func buildFTS(raw string, wholeASCIIWords bool) string {
 		}
 	}
 	return strings.Join(tokens, " ")
+}
+
+// isHanOnly reports whether s is a non-empty run of Han ideographs. Only such
+// queries use the character-in-word LIKE fallback, so English and Jyutping
+// queries keep their exact FTS behaviour.
+func isHanOnly(s string) bool {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return false
+	}
+	for _, r := range trimmed {
+		if !unicode.Is(unicode.Han, r) {
+			return false
+		}
+	}
+	return true
 }
 
 func isASCII(s string) bool {
