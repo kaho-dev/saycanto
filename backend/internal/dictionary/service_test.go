@@ -119,6 +119,73 @@ func TestServiceSearch(t *testing.T) {
 	})
 }
 
+func TestServiceSearchNormalizesCompactJyutping(t *testing.T) {
+	t.Run("retries with segmented Jyutping when the raw query finds nothing", func(t *testing.T) {
+		var queries []string
+		svc := NewService(&mockRepo{
+			searchFn: func(ctx context.Context, q SearchQuery) ([]Entry, error) {
+				queries = append(queries, q.Query)
+				if q.Query == "mgoi" {
+					return nil, nil
+				}
+				return []Entry{{ID: "m4-goi1", Jyutping: "m4 goi1"}}, nil
+			},
+			countFn: func(ctx context.Context, q SearchQuery) (TypeCounts, error) {
+				return TypeCounts{Total: 1, ByType: map[string]int{}}, nil
+			},
+		})
+		res, err := svc.Search(context.Background(), SearchQuery{Query: "mgoi", Limit: 10})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(queries) != 2 || queries[0] != "mgoi" || queries[1] != "m goi" {
+			t.Fatalf("expected queries [mgoi, m goi], got %v", queries)
+		}
+		if len(res.Entries) != 1 || res.Entries[0].ID != "m4-goi1" {
+			t.Fatalf("unexpected result: %+v", res)
+		}
+	})
+
+	t.Run("keeps the raw query when it already finds results", func(t *testing.T) {
+		var queries []string
+		svc := NewService(&mockRepo{
+			searchFn: func(ctx context.Context, q SearchQuery) ([]Entry, error) {
+				queries = append(queries, q.Query)
+				return []Entry{{ID: "seoi2"}}, nil
+			},
+			defaultTotal: 1,
+		})
+		if _, err := svc.Search(context.Background(), SearchQuery{Query: "water"}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(queries) != 1 || queries[0] != "water" {
+			t.Fatalf("expected a single 'water' query, got %v", queries)
+		}
+	})
+
+	t.Run("counts the effective query when the raw query found nothing", func(t *testing.T) {
+		var counted string
+		svc := NewService(&mockRepo{
+			searchFn: func(ctx context.Context, q SearchQuery) ([]Entry, error) {
+				if q.Query == "mgoi" {
+					return nil, nil
+				}
+				return []Entry{{ID: "m4-goi1", Jyutping: "m4 goi1"}}, nil
+			},
+			countFn: func(ctx context.Context, q SearchQuery) (TypeCounts, error) {
+				counted = q.Query
+				return TypeCounts{Total: 1, ByType: map[string]int{}}, nil
+			},
+		})
+		if _, err := svc.Search(context.Background(), SearchQuery{Query: "mgoi"}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if counted != "m goi" {
+			t.Fatalf("expected count for 'm goi', got %q", counted)
+		}
+	})
+}
+
 func TestServiceGetByID(t *testing.T) {
 	t.Run("rejects blank id", func(t *testing.T) {
 		svc := NewService(&mockRepo{})

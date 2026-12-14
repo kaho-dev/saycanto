@@ -43,31 +43,40 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 		return SearchResult{}, err
 	}
 
-	// The results and the per-type counts are independent reads, so run them at the same time.
-	type countResult struct {
-		counts TypeCounts
-		err    error
-	}
-	countCh := make(chan countResult, 1)
-	go func() {
-		c, err := s.repo.CountTypes(ctx, SearchQuery{Query: trimmed, Register: register})
-		countCh <- countResult{c, err}
-	}()
+	limit := clampLimit(q.Limit)
 
+	// Search the query exactly as typed first, so normal English queries behave
+	// exactly as before. Only when nothing matches do we retry with a compact
+	// Jyutping query split into spaced syllables ("mgoi" -> "m goi").
+	effectiveQuery := trimmed
 	entries, err := s.repo.Search(ctx, SearchQuery{
 		Query:    trimmed,
 		Register: register,
 		WordType: wordType,
-		Limit:    clampLimit(q.Limit),
+		Limit:    limit,
 	})
-	cr := <-countCh
 	if err != nil {
 		return SearchResult{}, err
 	}
-	if cr.err != nil {
-		return SearchResult{}, cr.err
+	if len(entries) == 0 {
+		if normalized := normalizeJyutping(trimmed); normalized != trimmed {
+			effectiveQuery = normalized
+			entries, err = s.repo.Search(ctx, SearchQuery{
+				Query:    normalized,
+				Register: register,
+				WordType: wordType,
+				Limit:    limit,
+			})
+			if err != nil {
+				return SearchResult{}, err
+			}
+		}
 	}
-	counts := cr.counts
+
+	counts, err := s.repo.CountTypes(ctx, SearchQuery{Query: effectiveQuery, Register: register})
+	if err != nil {
+		return SearchResult{}, err
+	}
 	if entries == nil {
 		entries = []Entry{}
 	}

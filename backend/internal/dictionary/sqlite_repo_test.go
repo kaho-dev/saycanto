@@ -187,6 +187,47 @@ func TestSQLiteRepositorySearchRanking(t *testing.T) {
 	}
 }
 
+// Compact and tone-less Jyutping queries, normalised by the service, find the
+// same entry as their spaced form, without touching English searches.
+func TestServiceNormalizesCompactJyutpingEndToEnd(t *testing.T) {
+	db := setupEmptyDB(t)
+	seed := []Entry{
+		{ID: "m4-goi1", English: []string{"thank you", "please", "excuse me"}, Jyutping: "m4 goi1", Traditional: "唔該", Simplified: "唔该", Register: "spoken"},
+		{ID: "nei5-hou2", English: []string{"hello"}, Jyutping: "nei5 hou2", Traditional: "你好", Simplified: "你好", Register: "spoken"},
+		{ID: "seoi2", English: []string{"water"}, Jyutping: "seoi2", Traditional: "水", Simplified: "水", Register: "both"},
+	}
+	if err := InsertEntries(context.Background(), db, seed); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(NewSQLiteRepository(db))
+	ctx := context.Background()
+
+	cases := []struct{ query, wantID string }{
+		{"mgoi", "m4-goi1"},
+		{"m4goi1", "m4-goi1"},
+		{"m4 goi1", "m4-goi1"},
+		{"m goi", "m4-goi1"},
+		{"neihou", "nei5-hou2"},
+		{"nei hou", "nei5-hou2"},
+		{"nei5 hou2", "nei5-hou2"},
+		{"water", "seoi2"},
+		{"goi", "m4-goi1"},
+	}
+	for _, c := range cases {
+		res, err := svc.Search(ctx, SearchQuery{Query: c.query, Limit: 10})
+		if err != nil {
+			t.Fatalf("%q: %v", c.query, err)
+		}
+		if len(res.Entries) == 0 || res.Entries[0].ID != c.wantID {
+			ids := make([]string, len(res.Entries))
+			for i, e := range res.Entries {
+				ids[i] = e.ID
+			}
+			t.Errorf("%q: want %s first, got %v", c.query, c.wantID, ids)
+		}
+	}
+}
+
 func TestSQLiteRepositorySearchCuratedBoost(t *testing.T) {
 	db := setupEmptyDB(t)
 	seed := []Entry{
