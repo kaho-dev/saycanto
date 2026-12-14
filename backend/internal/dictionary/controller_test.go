@@ -93,6 +93,36 @@ func TestControllerSearch(t *testing.T) {
 	})
 }
 
+func TestControllerSearchCommon(t *testing.T) {
+	cases := []struct {
+		query string
+		want  bool
+	}{
+		{"/api/search?q=water&common=true", true},
+		{"/api/search?q=water", false},
+		{"/api/search?q=water&common=false", false},
+		{"/api/search?q=water&common=1", false},
+	}
+	for _, c := range cases {
+		var captured SearchQuery
+		r := chi.NewRouter()
+		NewController(&mockService{
+			searchFn: func(ctx context.Context, q SearchQuery) (SearchResult, error) {
+				captured = q
+				return SearchResult{}, nil
+			},
+		}).RegisterRoutes(r)
+
+		req := httptest.NewRequest(http.MethodGet, c.query, nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+
+		if captured.Common != c.want {
+			t.Errorf("%s: Common = %v, want %v", c.query, captured.Common, c.want)
+		}
+	}
+}
+
 func TestControllerGetByID(t *testing.T) {
 	t.Run("returns 200 when found", func(t *testing.T) {
 		r := chi.NewRouter()

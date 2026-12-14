@@ -13,6 +13,12 @@ import (
 // senseRankPenalty is the Zipf-point cost per position the matching meaning sits down an entry's list.
 const senseRankPenalty = "0.3"
 
+// commonFilterSQL returns the WHERE fragment that keeps only common entries
+// (Zipf >= freqCommonThreshold), qualified with the given column alias ("e." or "").
+func commonFilterSQL(alias string) string {
+	return fmt.Sprintf("%sfreq >= %g", alias, freqCommonThreshold)
+}
+
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS entries (
 	id TEXT PRIMARY KEY,
@@ -174,7 +180,7 @@ func (r *SQLiteRepository) Search(ctx context.Context, q SearchQuery) ([]Entry, 
 
 	querySQL := `
 		SELECT e.id, e.english_json, e.jyutping, e.traditional, e.simplified,
-		       e.part_of_speech, e.register, e.classifier, e.notes, e.examples_json, e.source, e.word_types
+		       e.part_of_speech, e.register, e.classifier, e.notes, e.examples_json, e.source, e.freq, e.word_types
 		FROM entries_fts f
 		JOIN entries e ON e.id = f.id
 		WHERE entries_fts MATCH ?
@@ -186,6 +192,9 @@ func (r *SQLiteRepository) Search(ctx context.Context, q SearchQuery) ([]Entry, 
 	if q.WordType != "" {
 		querySQL += ` AND instr(e.word_types, '|' || ? || '|') > 0`
 		args = append(args, q.WordType)
+	}
+	if q.Common {
+		querySQL += ` AND ` + commonFilterSQL("e.")
 	}
 	// Ranking tiers:
 	//   0 exact: the query equals one meaning (gloss key), the whole Jyutping, or the headword;
@@ -267,7 +276,7 @@ func (r *SQLiteRepository) Search(ctx context.Context, q SearchQuery) ([]Entry, 
 func (r *SQLiteRepository) searchContained(ctx context.Context, q SearchQuery, exclude map[string]bool, limit int) ([]Entry, error) {
 	querySQL := `
 		SELECT id, english_json, jyutping, traditional, simplified,
-		       part_of_speech, register, classifier, notes, examples_json, source, word_types
+		       part_of_speech, register, classifier, notes, examples_json, source, freq, word_types
 		FROM entries
 		WHERE (instr(traditional, ?) > 0 OR instr(simplified, ?) > 0)
 	`
@@ -279,6 +288,9 @@ func (r *SQLiteRepository) searchContained(ctx context.Context, q SearchQuery, e
 	if q.WordType != "" {
 		querySQL += ` AND instr(word_types, '|' || ? || '|') > 0`
 		args = append(args, q.WordType)
+	}
+	if q.Common {
+		querySQL += ` AND ` + commonFilterSQL("")
 	}
 	querySQL += `
 		ORDER BY
@@ -337,7 +349,7 @@ func (r *SQLiteRepository) List(ctx context.Context, q ListQuery) ([]Entry, int,
 
 	querySQL := `
 		SELECT id, english_json, jyutping, traditional, simplified,
-		       part_of_speech, register, classifier, notes, examples_json, source, word_types
+		       part_of_speech, register, classifier, notes, examples_json, source, freq, word_types
 		FROM entries` + whereClause + `
 		ORDER BY
 			CASE WHEN source = 'custom' THEN 0 ELSE 1 END,
@@ -376,7 +388,7 @@ func scanEntries(rows *sql.Rows) ([]Entry, error) {
 func (r *SQLiteRepository) GetByID(ctx context.Context, id string) (*Entry, error) {
 	row := r.db.QueryRowContext(ctx, `
 		SELECT id, english_json, jyutping, traditional, simplified,
-		       part_of_speech, register, classifier, notes, examples_json, source, word_types
+		       part_of_speech, register, classifier, notes, examples_json, source, freq, word_types
 		FROM entries
 		WHERE id = ?
 	`, id)
@@ -400,7 +412,7 @@ func scanEntry(s rowScanner) (Entry, error) {
 	var engJSON, exJSON, wordTypes string
 	err := s.Scan(
 		&e.ID, &engJSON, &e.Jyutping, &e.Traditional, &e.Simplified,
-		&e.PartOfSpeech, &e.Register, &e.Classifier, &e.Notes, &exJSON, &e.Source, &wordTypes,
+		&e.PartOfSpeech, &e.Register, &e.Classifier, &e.Notes, &exJSON, &e.Source, &e.Frequency, &wordTypes,
 	)
 	if err != nil {
 		return Entry{}, err
@@ -412,6 +424,7 @@ func scanEntry(s rowScanner) (Entry, error) {
 		return Entry{}, fmt.Errorf("unmarshal examples: %w", err)
 	}
 	e.WordTypes = splitWordTypes(wordTypes)
+	e.FrequencyBand = frequencyBand(e.Frequency)
 	return e, nil
 }
 
@@ -467,6 +480,9 @@ func (r *SQLiteRepository) CountTypes(ctx context.Context, q SearchQuery) (TypeC
 	if q.Register != "" {
 		querySQL += ` AND (e.register = ? OR e.register = 'both')`
 		args = append(args, q.Register)
+	}
+	if q.Common {
+		querySQL += ` AND ` + commonFilterSQL("e.")
 	}
 	values := make([]int, len(WordTypes)+2)
 	dest := make([]any, len(values))

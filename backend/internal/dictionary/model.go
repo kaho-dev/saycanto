@@ -31,6 +31,9 @@ type Entry struct {
 	// Frequency is how common the word is on the Zipf scale (0 = unknown, ~5 = everyday).
 	// Set by the importer and used only for ranking, so it is not part of the API.
 	Frequency float64 `json:"-"`
+	// FrequencyBand buckets Frequency into common, uncommon, rare or unknown, so
+	// learners can tell which entry people actually use. Derived on read from Frequency.
+	FrequencyBand string `json:"frequencyBand"`
 	// WordTypes lists the entry's parts of speech (values from WordTypes), worked out by the importer.
 	// Empty when unknown.
 	WordTypes []string `json:"wordTypes,omitempty"`
@@ -59,12 +62,37 @@ const (
 	SourceCEDICT  = "cc-cedict"
 )
 
+// Frequency band thresholds on the Zipf scale (0 = unknown, ~5 = everyday).
+const (
+	freqUncommonThreshold = 3.0
+	freqCommonThreshold   = 4.5
+)
+
+// frequencyBand buckets a Zipf frequency into one of unknown, rare, uncommon or
+// common. A score of 0 (or negative) means the frequency is unknown, so unscored
+// entries (including curated ones) are never common.
+func frequencyBand(freq float64) string {
+	switch {
+	case freq <= 0:
+		return "unknown"
+	case freq < freqUncommonThreshold:
+		return "rare"
+	case freq < freqCommonThreshold:
+		return "uncommon"
+	default:
+		return "common"
+	}
+}
+
 // SearchQuery encapsulates parameters for searching dictionary entries.
 type SearchQuery struct {
 	Query    string
 	Register string
 	WordType string // one of WordTypes, or "" for all
 	Limit    int
+	// Common restricts the search (and its type counts) to common entries only
+	// (freq >= 4.5), so learners can hide obscure literary senses.
+	Common bool
 	// JyutpingPrefix matches the query's Latin tokens as FTS prefixes instead of
 	// whole words, so tone-less Jyutping syllables find their stored toned forms.
 	JyutpingPrefix bool

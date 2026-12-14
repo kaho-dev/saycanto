@@ -301,6 +301,44 @@ func TestServiceSearchDoesNotRetryAmbiguousEnglish(t *testing.T) {
 	}
 }
 
+func TestServiceSearchCommonOnly(t *testing.T) {
+	var gotSearch, gotCount SearchQuery
+	repo := &mockRepo{
+		searchFn: func(ctx context.Context, q SearchQuery) ([]Entry, error) {
+			gotSearch = q
+			return []Entry{{ID: "seoi2"}}, nil
+		},
+		countFn: func(ctx context.Context, q SearchQuery) (TypeCounts, error) {
+			gotCount = q
+			return TypeCounts{Total: 1, ByType: map[string]int{"noun": 1}}, nil
+		},
+	}
+	svc := NewService(repo)
+
+	res, err := svc.Search(context.Background(), SearchQuery{Query: "water", Common: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !gotSearch.Common {
+		t.Errorf("search query Common = false, want true")
+	}
+	if !gotCount.Common {
+		t.Errorf("count query Common = false, want true")
+	}
+	if res.Total != 1 || res.TypeCounts["noun"] != 1 {
+		t.Errorf("result = %+v", res)
+	}
+
+	// Without common the flag stays false.
+	res, err = svc.Search(context.Background(), SearchQuery{Query: "water"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotSearch.Common || gotCount.Common {
+		t.Errorf("unfiltered search set Common: search %v count %v", gotSearch.Common, gotCount.Common)
+	}
+}
+
 func TestServiceGetByID(t *testing.T) {
 	t.Run("rejects blank id", func(t *testing.T) {
 		svc := NewService(&mockRepo{})
