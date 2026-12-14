@@ -89,7 +89,9 @@ describe("dictionary components", () => {
     expect(screen.getByText("m4 goi1")).toBeInTheDocument();
     expect(screen.getByText("thank you")).toBeInTheDocument();
     expect(screen.getByText(/唔該 · 唔该/)).toBeInTheDocument();
-    expect(screen.getByText(/ge3 \(個\)/)).toBeInTheDocument();
+    expect(
+      screen.getByText("個", { selector: '[lang="zh-Hant"]' })
+    ).toBeInTheDocument();
     expect(screen.getByText("Polite phrase.")).toBeInTheDocument();
     expect(screen.getByText("thank you very much")).toBeInTheDocument();
 

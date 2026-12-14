@@ -1,9 +1,32 @@
+import { Fragment } from "react";
 import Link from "next/link";
 import { CopyButton } from "@/shared/ui/CopyButton";
 import { ListenButton } from "@/shared/ui/ListenButton";
 import type { DictionaryEntry, ExampleSentence } from "../types";
 import { WORD_TYPE_LABELS } from "../wordTypes";
 import { RegisterBadge } from "./RegisterBadge";
+
+/** Runs of Chinese characters (and compatibility ideographs), tagged zh-Hant when rendered. */
+const CHINESE_RUN = /[\u3400-\u9fff\uf900-\ufaff]+/g;
+
+/**
+ * Renders a mixed-language string (e.g. classifier "bui1 (杯) / zi1 (支)" or a
+ * note) so Chinese characters get lang="zh-Hant" while Jyutping/English stay untagged.
+ */
+function ChineseText({ text }: { text: string }) {
+  const parts = text.split(CHINESE_RUN);
+  const matches = text.match(CHINESE_RUN) ?? [];
+  return (
+    <>
+      {parts.map((part, i) => (
+        <Fragment key={i}>
+          {part}
+          {matches[i] ? <span lang="zh-Hant">{matches[i]}</span> : null}
+        </Fragment>
+      ))}
+    </>
+  );
+}
 
 /** "conjunction, preposition" from wordTypes, or the curated partOfSpeech when there are none. */
 function typeLabel(entry: DictionaryEntry): string {
@@ -77,11 +100,14 @@ function ReadingBody({ entry }: { entry: DictionaryEntry }) {
       </p>
       {entry.classifier && (
         <p className="mt-2 text-xs text-slate-600">
-          <span className="font-semibold">Classifier:</span> {entry.classifier}
+          <span className="font-semibold">Classifier:</span>{" "}
+          <ChineseText text={entry.classifier} />
         </p>
       )}
       {entry.notes && (
-        <p className="mt-2 text-sm text-slate-600">{entry.notes}</p>
+        <p className="mt-2 text-sm text-slate-600">
+          <ChineseText text={entry.notes} />
+        </p>
       )}
       <ExamplesList examples={dedupeExamples(entry.examples)} />
     </>

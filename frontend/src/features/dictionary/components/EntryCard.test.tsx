@@ -63,6 +63,10 @@ describe("EntryCard", () => {
     render(<EntryCard entries={entries} />);
 
     expect(screen.getByText("吃")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "吃" })).toHaveAttribute(
+      "lang",
+      "zh-Hant"
+    );
     expect(screen.getByRole("link", { name: "jaak3" })).toHaveAttribute(
       "href",
       "/word/hek3-jaak3"
@@ -101,6 +105,36 @@ describe("EntryCard", () => {
     expect(
       screen.getByText("Excuse me, check please.")
     ).not.toHaveAttribute("lang");
+  });
+
+  it("tags Chinese characters in classifier and notes with zh-Hant, leaving Jyutping/English untagged", () => {
+    const entry: DictionaryEntry = {
+      id: "seoi2",
+      english: ["water"],
+      jyutping: "seoi2",
+      traditional: "水",
+      simplified: "水",
+      classifier: "bui1 (杯) / zi1 (支)",
+      notes: "For gifts or deep gratitude, use do1 ze6 (多謝).",
+    };
+
+    render(<EntryCard entries={[entry]} />);
+
+    expect(
+      screen.getByText("杯", { selector: '[lang="zh-Hant"]' })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("支", { selector: '[lang="zh-Hant"]' })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("多謝", { selector: '[lang="zh-Hant"]' })
+    ).toBeInTheDocument();
+
+    const tagged = Array.from(
+      document.querySelectorAll('[lang="zh-Hant"]')
+    ).map((el) => el.textContent ?? "");
+    expect(tagged).not.toContain("bui1");
+    expect(tagged).not.toContain("For gifts or deep gratitude");
   });
 
   it("renders an ungrouped single entry as before", () => {

@@ -54,6 +54,19 @@ describe("WordTypeChips", () => {
     );
     expect(container).toBeEmptyDOMElement();
   });
+
+  it("gives chips an accessible group, focus ring and a 44px touch target", () => {
+    render(
+      <WordTypeChips counts={{ noun: 4 }} untyped={0} active="" onChange={() => {}} />
+    );
+    expect(
+      screen.getByRole("group", { name: "Filter by word type" })
+    ).toBeInTheDocument();
+    const chip = screen.getByRole("button", { name: "Noun 4" });
+    expect(chip.className).toContain("min-h-[44px]");
+    expect(chip.className).toContain("focus-visible:ring-2");
+    expect(chip.className).toContain("focus-visible:ring-indigo-300");
+  });
 });
 
 describe("word types in the card, API and search hook", () => {
