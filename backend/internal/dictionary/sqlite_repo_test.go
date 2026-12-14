@@ -192,9 +192,9 @@ func TestSQLiteRepositorySearchRanking(t *testing.T) {
 func TestServiceNormalizesCompactJyutpingEndToEnd(t *testing.T) {
 	db := setupEmptyDB(t)
 	seed := []Entry{
-		{ID: "m4-goi1", English: []string{"thank you", "please", "excuse me"}, Jyutping: "m4 goi1", Traditional: "唔該", Simplified: "唔该", Register: "spoken"},
-		{ID: "nei5-hou2", English: []string{"hello"}, Jyutping: "nei5 hou2", Traditional: "你好", Simplified: "你好", Register: "spoken"},
-		{ID: "seoi2", English: []string{"water"}, Jyutping: "seoi2", Traditional: "水", Simplified: "水", Register: "both"},
+		{ID: "m4-goi1", English: []string{"thank you", "please", "excuse me"}, Jyutping: "m4 goi1", Traditional: "唔該", Simplified: "唔该", Register: "spoken", WordTypes: []string{"expression"}},
+		{ID: "nei5-hou2", English: []string{"hello"}, Jyutping: "nei5 hou2", Traditional: "你好", Simplified: "你好", Register: "spoken", WordTypes: []string{"interjection"}},
+		{ID: "seoi2", English: []string{"water"}, Jyutping: "seoi2", Traditional: "水", Simplified: "水", Register: "both", WordTypes: []string{"noun"}},
 	}
 	if err := InsertEntries(context.Background(), db, seed); err != nil {
 		t.Fatal(err)
@@ -202,19 +202,29 @@ func TestServiceNormalizesCompactJyutpingEndToEnd(t *testing.T) {
 	svc := NewService(NewSQLiteRepository(db))
 	ctx := context.Background()
 
-	cases := []struct{ query, wantID string }{
-		{"mgoi", "m4-goi1"},
-		{"m4goi1", "m4-goi1"},
-		{"m4 goi1", "m4-goi1"},
-		{"m goi", "m4-goi1"},
-		{"neihou", "nei5-hou2"},
-		{"nei hou", "nei5-hou2"},
-		{"nei5 hou2", "nei5-hou2"},
-		{"water", "seoi2"},
-		{"goi", "m4-goi1"},
+	cases := []struct {
+		query     string
+		wordType  string
+		wantID    string
+		wantTotal int
+		wantType  string
+	}{
+		{"mgoi", "", "m4-goi1", 1, "expression"},
+		{"m4goi1", "", "m4-goi1", 1, "expression"},
+		{"m4 goi1", "", "m4-goi1", 1, "expression"},
+		{"m goi", "", "m4-goi1", 1, "expression"},
+		{"mgoi", "expression", "m4-goi1", 1, "expression"},
+		{"m goi", "expression", "m4-goi1", 1, "expression"},
+		{"neihou", "", "nei5-hou2", 1, "interjection"},
+		{"nei hou", "", "nei5-hou2", 1, "interjection"},
+		{"nei5 hou2", "", "nei5-hou2", 1, "interjection"},
+		{"water", "", "seoi2", 1, "noun"},
+		// A single-syllable prefix query stays unchanged: "goi" prefix-matches the
+		// stored "goi1" in the entry list, but whole-word counting (as before) finds none.
+		{"goi", "", "m4-goi1", 0, ""},
 	}
 	for _, c := range cases {
-		res, err := svc.Search(ctx, SearchQuery{Query: c.query, Limit: 10})
+		res, err := svc.Search(ctx, SearchQuery{Query: c.query, WordType: c.wordType, Limit: 10})
 		if err != nil {
 			t.Fatalf("%q: %v", c.query, err)
 		}
@@ -224,6 +234,12 @@ func TestServiceNormalizesCompactJyutpingEndToEnd(t *testing.T) {
 				ids[i] = e.ID
 			}
 			t.Errorf("%q: want %s first, got %v", c.query, c.wantID, ids)
+		}
+		if res.Total != c.wantTotal {
+			t.Errorf("%q: total = %d, want %d", c.query, res.Total, c.wantTotal)
+		}
+		if c.wantType != "" && res.TypeCounts[c.wantType] != c.wantTotal {
+			t.Errorf("%q: typeCounts[%q] = %d, want %d (counts %v)", c.query, c.wantType, res.TypeCounts[c.wantType], c.wantTotal, res.TypeCounts)
 		}
 	}
 }

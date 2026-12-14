@@ -160,7 +160,7 @@ func InsertEntries(ctx context.Context, db *sql.DB, entries []Entry) error {
 // Search queries entries_fts using FTS5 prefix matching and joins with entries.
 func (r *SQLiteRepository) Search(ctx context.Context, q SearchQuery) ([]Entry, error) {
 	ftsExpr := buildFTSQuery(q.Query)
-	if q.WordType != "" {
+	if q.WordType != "" && !q.JyutpingPrefix {
 		// Filtered lists use whole words, like CountTypes, so the list matches the chip's count.
 		ftsExpr = buildFTSWholeWordQuery(q.Query)
 	}
@@ -365,6 +365,10 @@ func splitWordTypes(stored string) []string {
 func (r *SQLiteRepository) CountTypes(ctx context.Context, q SearchQuery) (TypeCounts, error) {
 	counts := TypeCounts{ByType: map[string]int{}}
 	ftsExpr := buildFTSWholeWordQuery(q.Query)
+	if q.JyutpingPrefix {
+		// Tone-less Jyutping must prefix-match the stored toned forms ("m" -> "m4").
+		ftsExpr = buildFTSQuery(q.Query)
+	}
 	if ftsExpr == "" {
 		return counts, nil
 	}

@@ -32,27 +32,35 @@ func TestSegmentJyutping(t *testing.T) {
 	}
 }
 
-func TestNormalizeJyutping(t *testing.T) {
-	cases := []struct{ in, want string }{
-		{"mgoi", "m goi"},
-		{"m4goi1", "m4 goi1"},
-		{"neihou", "nei hou"},
-		{"nei5hou2", "nei5 hou2"},
-		// English and already-spaced or single-syllable input stay unchanged.
-		{"water", "water"},
-		{"thank you", "thank you"},
-		{"m4 goi1", "m4 goi1"},
-		{"m goi", "m goi"},
-		{"nei hou", "nei hou"},
-		{"goi", "goi"},
-		{"seoi2", "seoi2"},
-		{"ding", "ding"},
-		{"水", "水"},
-		{"", ""},
+func TestClassifyJyutping(t *testing.T) {
+	cases := []struct {
+		in         string
+		wantNorm   string
+		wantPrefix bool
+		wantOK     bool
+	}{
+		{"mgoi", "m goi", true, true},
+		{"m4goi1", "m4 goi1", false, true},
+		{"neihou", "nei hou", true, true},
+		{"nei5hou2", "nei5 hou2", false, true},
+		{"ngo5hou2", "ngo5 hou2", false, true},
+		{"m goi", "m goi", true, true},
+		{"nei hou", "nei hou", true, true},
+		{"m4 goi1", "m4 goi1", false, true},
+		// English and single-syllable or non-segmentable input stays unchanged.
+		{"water", "water", false, false},
+		{"thank you", "thank you", false, false},
+		{"goi", "goi", false, false},
+		{"seoi2", "seoi2", false, false},
+		{"ding", "ding", false, false},
+		{"水", "水", false, false},
+		{"", "", false, false},
 	}
 	for _, c := range cases {
-		if got := normalizeJyutping(c.in); got != c.want {
-			t.Errorf("normalizeJyutping(%q) = %q, want %q", c.in, got, c.want)
+		norm, prefix, ok := classifyJyutping(c.in)
+		if norm != c.wantNorm || prefix != c.wantPrefix || ok != c.wantOK {
+			t.Errorf("classifyJyutping(%q) = (%q, %v, %v), want (%q, %v, %v)",
+				c.in, norm, prefix, ok, c.wantNorm, c.wantPrefix, c.wantOK)
 		}
 	}
 }

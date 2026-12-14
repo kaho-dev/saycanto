@@ -45,9 +45,14 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 
 	limit := clampLimit(q.Limit)
 
+	// Compact and tone-less Jyutping ("mgoi", "m4goi1", "m goi", "nei hou") is
+	// normalised to spaced syllables and matched with prefix FTS so tone-less
+	// syllables find their stored toned forms. English queries are left alone.
+	normalized, jyutpingPrefix, isJyutping := classifyJyutping(trimmed)
+
 	// Search the query exactly as typed first, so normal English queries behave
-	// exactly as before. Only when nothing matches do we retry with a compact
-	// Jyutping query split into spaced syllables ("mgoi" -> "m goi").
+	// exactly as before. Only when nothing matches do we retry with the spaced
+	// Jyutping form.
 	effectiveQuery := trimmed
 	entries, err := s.repo.Search(ctx, SearchQuery{
 		Query:    trimmed,
@@ -58,22 +63,25 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 	if err != nil {
 		return SearchResult{}, err
 	}
-	if len(entries) == 0 {
-		if normalized := normalizeJyutping(trimmed); normalized != trimmed {
-			effectiveQuery = normalized
-			entries, err = s.repo.Search(ctx, SearchQuery{
-				Query:    normalized,
-				Register: register,
-				WordType: wordType,
-				Limit:    limit,
-			})
-			if err != nil {
-				return SearchResult{}, err
-			}
+	if len(entries) == 0 && isJyutping {
+		effectiveQuery = normalized
+		entries, err = s.repo.Search(ctx, SearchQuery{
+			Query:          normalized,
+			Register:       register,
+			WordType:       wordType,
+			Limit:          limit,
+			JyutpingPrefix: jyutpingPrefix,
+		})
+		if err != nil {
+			return SearchResult{}, err
 		}
 	}
 
-	counts, err := s.repo.CountTypes(ctx, SearchQuery{Query: effectiveQuery, Register: register})
+	counts, err := s.repo.CountTypes(ctx, SearchQuery{
+		Query:          effectiveQuery,
+		Register:       register,
+		JyutpingPrefix: jyutpingPrefix,
+	})
 	if err != nil {
 		return SearchResult{}, err
 	}

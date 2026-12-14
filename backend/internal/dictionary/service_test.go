@@ -186,6 +186,100 @@ func TestServiceSearchNormalizesCompactJyutping(t *testing.T) {
 	})
 }
 
+func TestServiceSearchJyutpingPrefix(t *testing.T) {
+	t.Run("compact tone-less retry passes the prefix flag", func(t *testing.T) {
+		var queries []SearchQuery
+		svc := NewService(&mockRepo{
+			searchFn: func(ctx context.Context, q SearchQuery) ([]Entry, error) {
+				queries = append(queries, q)
+				if q.Query == "mgoi" {
+					return nil, nil
+				}
+				return []Entry{{ID: "m4-goi1"}}, nil
+			},
+			countFn: func(ctx context.Context, q SearchQuery) (TypeCounts, error) {
+				return TypeCounts{Total: 1, ByType: map[string]int{"expression": 1}}, nil
+			},
+		})
+		if _, err := svc.Search(context.Background(), SearchQuery{Query: "mgoi"}); err != nil {
+			t.Fatal(err)
+		}
+		if len(queries) != 2 {
+			t.Fatalf("want 2 search calls, got %d", len(queries))
+		}
+		if queries[0].Query != "mgoi" || queries[0].JyutpingPrefix {
+			t.Fatalf("first search = %+v, want raw 'mgoi' without prefix", queries[0])
+		}
+		if queries[1].Query != "m goi" || !queries[1].JyutpingPrefix {
+			t.Fatalf("retry search = %+v, want 'm goi' with prefix", queries[1])
+		}
+	})
+
+	t.Run("spaced tone-less query counts with the prefix flag", func(t *testing.T) {
+		var counted SearchQuery
+		svc := NewService(&mockRepo{
+			searchFn: func(ctx context.Context, q SearchQuery) ([]Entry, error) {
+				return []Entry{{ID: "nei5-hou2"}}, nil
+			},
+			countFn: func(ctx context.Context, q SearchQuery) (TypeCounts, error) {
+				counted = q
+				return TypeCounts{Total: 1, ByType: map[string]int{"interjection": 1}}, nil
+			},
+		})
+		res, err := svc.Search(context.Background(), SearchQuery{Query: "nei hou"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if counted.Query != "nei hou" || !counted.JyutpingPrefix {
+			t.Fatalf("count query = %+v, want 'nei hou' with prefix", counted)
+		}
+		if res.Total != 1 || res.TypeCounts["interjection"] != 1 {
+			t.Fatalf("result = %+v", res)
+		}
+	})
+
+	t.Run("type-filtered tone-less query keeps the prefix flag", func(t *testing.T) {
+		var searched SearchQuery
+		svc := NewService(&mockRepo{
+			searchFn: func(ctx context.Context, q SearchQuery) ([]Entry, error) {
+				searched = q
+				if q.Query == "mgoi" {
+					return nil, nil
+				}
+				return []Entry{{ID: "m4-goi1"}}, nil
+			},
+			countFn: func(ctx context.Context, q SearchQuery) (TypeCounts, error) {
+				return TypeCounts{Total: 1, ByType: map[string]int{"expression": 1}}, nil
+			},
+		})
+		if _, err := svc.Search(context.Background(), SearchQuery{Query: "mgoi", WordType: "expression"}); err != nil {
+			t.Fatal(err)
+		}
+		if searched.Query != "m goi" || searched.WordType != "expression" || !searched.JyutpingPrefix {
+			t.Fatalf("search query = %+v", searched)
+		}
+	})
+
+	t.Run("toned spaced query keeps whole-word matching", func(t *testing.T) {
+		var counted SearchQuery
+		svc := NewService(&mockRepo{
+			searchFn: func(ctx context.Context, q SearchQuery) ([]Entry, error) {
+				return []Entry{{ID: "m4-goi1"}}, nil
+			},
+			countFn: func(ctx context.Context, q SearchQuery) (TypeCounts, error) {
+				counted = q
+				return TypeCounts{Total: 1}, nil
+			},
+		})
+		if _, err := svc.Search(context.Background(), SearchQuery{Query: "m4 goi1"}); err != nil {
+			t.Fatal(err)
+		}
+		if counted.Query != "m4 goi1" || counted.JyutpingPrefix {
+			t.Fatalf("count query = %+v, want 'm4 goi1' without prefix", counted)
+		}
+	})
+}
+
 func TestServiceGetByID(t *testing.T) {
 	t.Run("rejects blank id", func(t *testing.T) {
 		svc := NewService(&mockRepo{})

@@ -65,6 +65,9 @@ type SearchQuery struct {
 	Register string
 	WordType string // one of WordTypes, or "" for all
 	Limit    int
+	// JyutpingPrefix matches the query's Latin tokens as FTS prefixes instead of
+	// whole words, so tone-less Jyutping syllables find their stored toned forms.
+	JyutpingPrefix bool
 }
 
 // SearchResult is the API response model for search requests.

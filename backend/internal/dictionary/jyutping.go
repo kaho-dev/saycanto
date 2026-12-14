@@ -34,20 +34,43 @@ var (
 	)
 )
 
-// normalizeJyutping turns a compact, unspaced Jyutping query into its spaced
-// form ("m4goi1" -> "m4 goi1", "neihou" -> "nei hou") when the whole string
-// splits into two or more valid Jyutping syllables. Anything else — English,
-// already-spaced input, a single syllable, or text that cannot be segmented —
-// is returned unchanged, so English searches keep working exactly as before.
-func normalizeJyutping(raw string) string {
-	if raw == "" || strings.ContainsAny(raw, " \t\n") || !isASCII(raw) {
-		return raw
+// classifyJyutping reports whether raw is a Jyutping phrase (two or more valid
+// Jyutping syllables), its spaced form, and whether it needs prefix matching
+// because at least one syllable has no tone digit. Tone-less syllables cannot
+// whole-word match the stored toned forms ("m" does not match "m4"), so they
+// must be matched as prefixes. A fully toned phrase ("m4 goi1") matches
+// whole-word and is returned with prefix=false to behave exactly as before.
+// Anything that is not a complete Jyutping split — English, a single syllable,
+// or non-ASCII text — is returned unchanged with ok=false.
+func classifyJyutping(raw string) (normalized string, prefix bool, ok bool) {
+	if raw == "" || !isASCII(raw) {
+		return raw, false, false
 	}
-	syllables := segmentJyutping(strings.ToLower(raw))
+	lower := strings.ToLower(raw)
+	var syllables []string
+	if strings.ContainsAny(lower, " \t\n") {
+		syllables = strings.Fields(lower)
+		for _, s := range syllables {
+			if !jyutpingSyllableRe.MatchString(s) {
+				return raw, false, false
+			}
+		}
+	} else {
+		syllables = segmentJyutping(lower)
+	}
 	if len(syllables) < 2 {
-		return raw
+		return raw, false, false
 	}
-	return strings.Join(syllables, " ")
+	for _, s := range syllables {
+		if !hasToneDigit(s) {
+			return strings.Join(syllables, " "), true, true
+		}
+	}
+	return strings.Join(syllables, " "), false, true
+}
+
+func hasToneDigit(s string) bool {
+	return strings.IndexAny(s, "123456") >= 0
 }
 
 // segmentJyutping splits s into the fewest valid Jyutping syllables that cover
