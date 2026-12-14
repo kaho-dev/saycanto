@@ -338,6 +338,103 @@ func TestSQLiteRepositoryWordTypes(t *testing.T) {
 	}
 }
 
+func TestAddColumnIfMissing(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	// A table with two columns; jyutping already exists.
+	if _, err := db.Exec(`CREATE TABLE entries (id TEXT PRIMARY KEY, jyutping TEXT)`); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+
+	columnCount := func() int {
+		t.Helper()
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('entries')`).Scan(&n); err != nil {
+			t.Fatalf("count columns: %v", err)
+		}
+		return n
+	}
+
+	// A column that already exists is left alone: no error, count unchanged.
+	if err := addColumnIfMissing(db, "entries", "jyutping", "TEXT"); err != nil {
+		t.Fatalf("existing column: %v", err)
+	}
+	if n := columnCount(); n != 2 {
+		t.Fatalf("existing column count = %d, want 2", n)
+	}
+
+	// A missing column is added.
+	if err := addColumnIfMissing(db, "entries", "freq", "REAL NOT NULL DEFAULT 0"); err != nil {
+		t.Fatalf("add missing column: %v", err)
+	}
+	if n := columnCount(); n != 3 {
+		t.Fatalf("after add column count = %d, want 3", n)
+	}
+
+	// The new column is real and queryable.
+	var name string
+	if err := db.QueryRow(`SELECT name FROM pragma_table_info('entries') WHERE name = 'freq'`).Scan(&name); err != nil {
+		t.Fatalf("query new column: %v", err)
+	}
+	if name != "freq" {
+		t.Fatalf("new column name = %q, want freq", name)
+	}
+
+	// Adding a column to a table that does not exist fails.
+	if err := addColumnIfMissing(db, "nope", "col", "TEXT"); err == nil {
+		t.Fatal("addColumnIfMissing on a missing table returned nil error")
+	}
+
+	// A database that is closed surfaces the query error instead of panicking.
+	closed, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("open second db: %v", err)
+	}
+	if err := closed.Close(); err != nil {
+		t.Fatalf("close db: %v", err)
+	}
+	if err := addColumnIfMissing(closed, "entries", "col", "TEXT"); err == nil {
+		t.Fatal("addColumnIfMissing on a closed database returned nil error")
+	}
+}
+
+func TestInsertEntriesCancelledContext(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := InitSchema(db); err != nil {
+		t.Fatalf("init schema: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err = InsertEntries(ctx, db, []Entry{{ID: "seoi2", English: []string{"water"}, Jyutping: "seoi2", Traditional: "水", Simplified: "水"}})
+	if err == nil {
+		t.Fatal("InsertEntries with a cancelled context returned nil error")
+	}
+}
+
+func TestInsertEntriesMissingTable(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	// No InitSchema call, so neither the entries nor the entries_fts table exists.
+	err = InsertEntries(context.Background(), db, []Entry{{ID: "seoi2", English: []string{"water"}, Jyutping: "seoi2", Traditional: "水", Simplified: "水"}})
+	if err == nil {
+		t.Fatal("InsertEntries without a schema returned nil error")
+	}
+}
+
 func TestCountTypesIgnoresPrefixMatches(t *testing.T) {
 	db := setupEmptyDB(t)
 	seed := []Entry{
