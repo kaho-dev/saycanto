@@ -577,6 +577,131 @@ func TestSQLiteRepositoryHanContainParameterized(t *testing.T) {
 	}
 }
 
+func TestFrequencyBand(t *testing.T) {
+	cases := []struct {
+		freq float64
+		want string
+	}{
+		{0, "unknown"},
+		{-1, "unknown"},
+		{1.0, "rare"},
+		{2.9, "rare"},
+		{3.0, "uncommon"},
+		{4.49, "uncommon"},
+		{4.5, "common"},
+		{6.0, "common"},
+	}
+	for _, c := range cases {
+		if got := frequencyBand(c.freq); got != c.want {
+			t.Errorf("frequencyBand(%v) = %q, want %q", c.freq, got, c.want)
+		}
+	}
+}
+
+func TestSQLiteRepositoryFrequencyBand(t *testing.T) {
+	db := setupEmptyDB(t)
+	seed := []Entry{
+		{ID: "seoi2", English: []string{"water"}, Jyutping: "seoi2", Traditional: "水", Simplified: "水", Register: "both", Frequency: 5.5},
+		{ID: "m4-goi1", English: []string{"thank you"}, Jyutping: "m4 goi1", Traditional: "唔該", Simplified: "唔该", Register: "spoken", Frequency: 4.2},
+		{ID: "jing1-goi1", English: []string{"ought to"}, Jyutping: "jing1 goi1", Traditional: "應該", Simplified: "应该", Register: "spoken", Frequency: 2.0},
+		{ID: "gong2-sik6", English: []string{"formal eating"}, Jyutping: "gong2 sik6", Traditional: "講食", Simplified: "讲食", Register: "formal", Frequency: 0},
+	}
+	if err := InsertEntries(context.Background(), db, seed); err != nil {
+		t.Fatal(err)
+	}
+	repo := NewSQLiteRepository(db)
+	ctx := context.Background()
+
+	if got, _ := repo.Search(ctx, SearchQuery{Query: "water", Limit: 10}); len(got) != 1 || got[0].FrequencyBand != "common" {
+		t.Errorf("search band = %+v, want common", got)
+	}
+	if got, _ := repo.GetByID(ctx, "m4-goi1"); got.FrequencyBand != "uncommon" {
+		t.Errorf("get band = %q, want uncommon", got.FrequencyBand)
+	}
+	if got, _ := repo.GetByID(ctx, "jing1-goi1"); got.FrequencyBand != "rare" {
+		t.Errorf("get band = %q, want rare", got.FrequencyBand)
+	}
+	if got, _ := repo.GetByID(ctx, "gong2-sik6"); got.FrequencyBand != "unknown" {
+		t.Errorf("get band = %q, want unknown", got.FrequencyBand)
+	}
+
+	list, _, err := repo.List(ctx, ListQuery{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bands := map[string]string{}
+	for _, e := range list {
+		bands[e.ID] = e.FrequencyBand
+	}
+	want := map[string]string{
+		"seoi2":      "common",
+		"m4-goi1":    "uncommon",
+		"jing1-goi1": "rare",
+		"gong2-sik6": "unknown",
+	}
+	if !reflect.DeepEqual(bands, want) {
+		t.Errorf("list bands = %v, want %v", bands, want)
+	}
+}
+
+func TestSearchCommonOnly(t *testing.T) {
+	db := setupEmptyDB(t)
+	seed := []Entry{
+		{ID: "zai3-seoi2", English: []string{"water restriction", "water rationing"}, Jyutping: "zai3 seoi2", Traditional: "制水", Simplified: "制水", Register: "spoken", Frequency: 5.0, WordTypes: []string{"noun"}},
+		{ID: "zeng2-seoi2", English: []string{"water from a water well"}, Jyutping: "zeng2 seoi2", Traditional: "井水", Simplified: "井水", Register: "spoken", Frequency: 5.1, WordTypes: []string{"noun"}},
+		{ID: "seoi2", English: []string{"water"}, Jyutping: "seoi2", Traditional: "水", Simplified: "水", Register: "both", Frequency: 4.0, WordTypes: []string{"noun"}},
+		{ID: "goi1", English: []string{"should"}, Jyutping: "goi1", Traditional: "該", Simplified: "该", Register: "formal", Frequency: 5.0},
+		{ID: "m4-goi1", English: []string{"thank you"}, Jyutping: "m4 goi1", Traditional: "唔該", Simplified: "唔该", Register: "spoken", Frequency: 1.0, WordTypes: []string{"expression"}},
+		{ID: "jing1-goi1", English: []string{"ought to"}, Jyutping: "jing1 goi1", Traditional: "應該", Simplified: "应该", Register: "spoken", Frequency: 5.2, WordTypes: []string{"verb"}},
+	}
+	if err := InsertEntries(context.Background(), db, seed); err != nil {
+		t.Fatal(err)
+	}
+	repo := NewSQLiteRepository(db)
+	ctx := context.Background()
+
+	// English query: common entries only, matching the count.
+	got, err := repo.Search(ctx, SearchQuery{Query: "water", Common: true, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := idsOf(got); !reflect.DeepEqual(ids, []string{"zai3-seoi2", "zeng2-seoi2"}) {
+		t.Errorf("water common entries = %v, want [zai3-seoi2 zeng2-seoi2]", ids)
+	}
+	counts, err := repo.CountTypes(ctx, SearchQuery{Query: "water", Common: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts.Total != 2 || counts.ByType["noun"] != 2 || counts.Untyped != 0 {
+		t.Errorf("water common counts = %+v, want total 2 noun 2 untyped 0", counts)
+	}
+
+	// Han query: the common filter also applies to the containment fallback.
+	got, err = repo.Search(ctx, SearchQuery{Query: "該", Common: true, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := idsOf(got); !reflect.DeepEqual(ids, []string{"goi1", "jing1-goi1"}) {
+		t.Errorf("該 common entries = %v, want [goi1 jing1-goi1]", ids)
+	}
+	counts, err = repo.CountTypes(ctx, SearchQuery{Query: "該", Common: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts.Total != 2 {
+		t.Errorf("該 common count = %d, want 2", counts.Total)
+	}
+
+	// Without common, the filter is not applied and behaviour is unchanged.
+	got, err = repo.Search(ctx, SearchQuery{Query: "water", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Errorf("water unfiltered entries = %d, want 3", len(got))
+	}
+}
+
 func idsOf(entries []Entry) []string {
 	ids := make([]string, len(entries))
 	for i, e := range entries {

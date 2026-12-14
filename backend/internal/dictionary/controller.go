@@ -32,6 +32,7 @@ func (c *Controller) Search(w http.ResponseWriter, r *http.Request) {
 		Register: r.URL.Query().Get("register"),
 		WordType: r.URL.Query().Get("type"),
 		Limit:    httputil.ParseIntQuery(r, "limit", defaultSearchLimit),
+		Common:   r.URL.Query().Get("common") == "true",
 	}
 
 	result, err := c.service.Search(r.Context(), q)

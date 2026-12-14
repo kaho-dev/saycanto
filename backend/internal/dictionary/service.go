@@ -59,6 +59,7 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 		Register: register,
 		WordType: wordType,
 		Limit:    limit,
+		Common:   q.Common,
 	})
 	if err != nil {
 		return SearchResult{}, err
@@ -70,6 +71,7 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 			Register:       register,
 			WordType:       wordType,
 			Limit:          limit,
+			Common:         q.Common,
 			JyutpingPrefix: jyutpingPrefix,
 		})
 		if err != nil {
@@ -80,6 +82,7 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 	counts, err := s.repo.CountTypes(ctx, SearchQuery{
 		Query:          effectiveQuery,
 		Register:       register,
+		Common:         q.Common,
 		JyutpingPrefix: jyutpingPrefix,
 	})
 	if err != nil {
