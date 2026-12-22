@@ -49,11 +49,14 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 	// Explicit wildcards (*, ?) take a separate path over the stored
 	// English/Jyutping text. Han, wildcard-free queries and questions fall through.
 	if isWildcardQuery(trimmed) {
-		pattern, ok := translateWildcard(normalizeForExactMatch(trimmed))
-		if !ok {
+		// The length bound applies to what was typed; star runs are then collapsed
+		// once, for both the LIKE prefilter and the matcher.
+		collapsed := starRunRe.ReplaceAllString(normalizeForExactMatch(trimmed), "*")
+		pattern, ok := translateWildcard(collapsed)
+		if !ok || len(trimmed) > maxWildcardPatternLen {
 			return SearchResult{}, ErrInvalidPattern
 		}
-		return s.searchWildcard(ctx, trimmed, pattern, register, wordType, limit, q.Common)
+		return s.searchWildcard(ctx, trimmed, collapsed, pattern, register, wordType, limit, q.Common)
 	}
 
 	// Compact and tone-less Jyutping ("mgoi", "m4goi1", "m goi", "nei hou") is
@@ -104,9 +107,9 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 }
 
 // searchWildcard runs the explicit-pattern search path.
-func (s *serviceImpl) searchWildcard(ctx context.Context, query, pattern, register, wordType string, limit int, common bool) (SearchResult, error) {
+func (s *serviceImpl) searchWildcard(ctx context.Context, query, collapsed, pattern, register, wordType string, limit int, common bool) (SearchResult, error) {
 	entries, counts, err := s.repo.SearchWildcard(ctx, SearchQuery{
-		Query:           query,
+		Query:           collapsed,
 		Register:        register,
 		WordType:        wordType,
 		Limit:           limit,

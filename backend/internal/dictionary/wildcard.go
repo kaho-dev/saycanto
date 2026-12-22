@@ -20,6 +20,9 @@ var ErrInvalidPattern = errors.New("search pattern must contain at least one lit
 // but ? and spaces; otherwise it is the punctuation of an ordinary question.
 var wildcardRe = regexp.MustCompile(`\*|\?[a-zA-Z0-9]|^[? ]*\?[? ]*$`)
 
+// starRunRe matches consecutive *, which mean the same as one.
+var starRunRe = regexp.MustCompile(`\*{2,}`)
+
 // isWildcardQuery reports whether s is a Latin/Jyutping query that requests
 // explicit wildcard matching. Han-character and ordinary queries (including
 // "what?") are left to the existing FTS path.
@@ -30,7 +33,8 @@ func isWildcardQuery(s string) bool {
 // translateWildcard turns an explicit wildcard query into a SQLite LIKE pattern:
 // * becomes % (zero or more characters) and ? becomes _ (exactly one). Literal
 // backslash, % and _ in the query are escaped with the backslash escape character
-// so they never act as SQL wildcards. ok is false when the pattern holds no
+// so they never act as SQL wildcards. A space becomes _ so that the prefilter also
+// lets a stored non-breaking space through; matchWildcard decides. ok is false when the pattern holds no
 // literal character at all or is longer than maxWildcardPatternLen.
 func translateWildcard(s string) (string, bool) {
 	if len(s) > maxWildcardPatternLen {
@@ -49,7 +53,7 @@ func translateWildcard(s string) (string, bool) {
 			b.WriteRune(r)
 			literals++
 		case ' ':
-			b.WriteRune(r)
+			b.WriteByte('_')
 		default:
 			b.WriteRune(r)
 			literals++
@@ -75,6 +79,7 @@ func isWordRune(text []rune, i int) bool {
 // and * zero or more, so neither crosses a space or punctuation. With whole set the
 // pattern must cover all of text; otherwise it must start and end at word boundaries,
 // except at an edge where the pattern itself has a literal non-word character.
+// A space in the pattern also matches a non-breaking space (U+00A0) in text.
 // Both arguments must already be lowercased, and pattern at most 64 runes.
 // It tracks every live pattern position at once, so it never backtracks.
 func matchWildcard(pattern, text []rune, whole bool) bool {
@@ -90,6 +95,9 @@ func matchWildcard(pattern, text []rune, whole bool) bool {
 	// reach marks position p as live, and those after it that a * lets us skip to.
 	reach := func(p int) {
 		for ; p < len(pattern); p++ {
+			if active&(1<<p) != 0 {
+				return // already live, and so is everything it leads to
+			}
 			active |= 1 << p
 			if pattern[p] != '*' {
 				return
@@ -117,7 +125,7 @@ func matchWildcard(pattern, text []rune, whole bool) bool {
 				if word {
 					reach(p)
 				}
-			case c == '?' && word, c != '?' && c == text[i]:
+			case c == '?' && word, c != '?' && c == text[i], c == ' ' && text[i] == '\u00a0':
 				reach(p + 1)
 			}
 		}

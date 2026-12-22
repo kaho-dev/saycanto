@@ -653,6 +653,7 @@ func TestSQLiteRepositoryWildcardRanking(t *testing.T) {
 		{ID: "reading", English: []string{"other"}, Jyutping: "zorb6", Frequency: 1},
 		{ID: "syllable", English: []string{"other"}, Jyutping: "gam1 zorb6", Frequency: 7},
 		{ID: "crossing", English: []string{"zo rb"}, Jyutping: "gg1"},
+		{ID: "nbsp", English: []string{"A\u00a0burnt\u00a0dog\u00a0dreads"}, Jyutping: "hh1\u00a0ii2"},
 	}
 	if err := InsertEntries(context.Background(), db, seed); err != nil {
 		t.Fatal(err)
@@ -669,6 +670,9 @@ func TestSQLiteRepositoryWildcardRanking(t *testing.T) {
 		{SearchQuery{Query: "z?rb*", Register: "spoken"}, []string{"main", "buried"}, 2},
 		{SearchQuery{Query: "z?rb*", Common: true}, []string{"buried", "inside", "syllable"}, 3},
 		{SearchQuery{Query: "gam? zo*"}, []string{"syllable"}, 1},
+		{SearchQuery{Query: "a burnt dog*"}, []string{"nbsp"}, 1},
+		{SearchQuery{Query: "hh? ii2*"}, []string{"nbsp"}, 1},
+		{SearchQuery{Query: "z***?rb**"}, []string{"curated", "main", "buried", "tie-a", "tie-b", "reading", "inside", "syllable"}, 8},
 	}
 	for _, c := range cases {
 		res, err := svc.Search(context.Background(), c.q)
@@ -681,6 +685,27 @@ func TestSQLiteRepositoryWildcardRanking(t *testing.T) {
 		if c.q == cases[0].q && (res.TypeCounts["noun"] != 2 || res.TypeCounts["verb"] != 1 || res.Untyped != 5) {
 			t.Errorf("counts = %v, untyped %d", res.TypeCounts, res.Untyped)
 		}
+	}
+}
+
+func TestSQLiteRepositoryWildcardBadRows(t *testing.T) {
+	for name, column := range map[string]string{
+		"unreadable candidate": "freq",         // fails the scan
+		"unreadable match":     "english_json", // fails loading the full row
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := setupEmptyDB(t)
+			if err := InsertEntries(context.Background(), db, []Entry{{ID: "a", English: []string{"zorb"}}}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`UPDATE entries SET ` + column + ` = 'broken'`); err != nil {
+				t.Fatal(err)
+			}
+			_, _, err := NewSQLiteRepository(db).SearchWildcard(context.Background(), SearchQuery{Query: "zor*", WildcardPattern: "zor%", Limit: 5})
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+		})
 	}
 }
 

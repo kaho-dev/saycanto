@@ -360,12 +360,30 @@ func TestServiceSearchWildcard(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := SearchQuery{Query: "Wa?er  c*", WildcardPattern: "wa_er c%", Register: "spoken", WordType: "noun", Common: true, Limit: 10}
+		want := SearchQuery{Query: "wa?er c*", WildcardPattern: "wa_er_c%", Register: "spoken", WordType: "noun", Common: true, Limit: 10}
 		if got != want {
 			t.Fatalf("repo query = %+v, want %+v", got, want)
 		}
 		if res.Total != 1 || res.TypeCounts["noun"] != 1 {
 			t.Fatalf("result = %+v", res)
+		}
+	})
+
+	t.Run("collapses a star run before the repository sees it", func(t *testing.T) {
+		var got SearchQuery
+		svc := NewService(&mockRepo{
+			wildcardFn: func(ctx context.Context, q SearchQuery) ([]Entry, TypeCounts, error) {
+				got = q
+				return nil, TypeCounts{}, nil
+			},
+		})
+		typed := strings.Repeat("*", 63) + "a" // exactly 64 characters as typed
+		res, err := svc.Search(context.Background(), SearchQuery{Query: typed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Query != "*a" || got.WildcardPattern != "%a" || res.Query != typed {
+			t.Fatalf("repo got %q / %q, response query %q", got.Query, got.WildcardPattern, res.Query)
 		}
 	})
 
@@ -388,7 +406,7 @@ func TestServiceSearchWildcard(t *testing.T) {
 				return nil, TypeCounts{}, nil
 			},
 		})
-		for _, q := range []string{"*", "?*", "**", "???", strings.Repeat("a", 65) + "*"} {
+		for _, q := range []string{"*", "?*", "**", "???", strings.Repeat("a", 65) + "*", strings.Repeat("*", 64) + "a"} {
 			_, err := svc.Search(context.Background(), SearchQuery{Query: q})
 			if !errors.Is(err, ErrInvalidPattern) {
 				t.Errorf("%q: want ErrInvalidPattern, got %v", q, err)

@@ -47,11 +47,11 @@ func TestTranslateWildcard(t *testing.T) {
 		{"go*", "go%", true},
 		{"*go*", "%go%", true},
 		{"w?t*r", "w_t%r", true},
-		{"m4 goi*", "m4 goi%", true},
+		{"m4 goi*", "m4_goi%", true},             // a space also lets U+00A0 through
 		{"100%*", "100\\%%", true},               // literal % is escaped, * becomes a real %
 		{"say_c?nto", "say\\_c_nto", true},       // literal _ is escaped
 		{`say\*`, `say\\%`, true},                // literal backslash is escaped
-		{`he said "hi"*`, `he said "hi"%`, true}, // quotes are literal
+		{`he said "hi"*`, `he_said_"hi"%`, true}, // quotes are literal
 		{"*", "", false},
 		{"?*", "", false},
 		{"**", "", false},
@@ -96,6 +96,11 @@ func TestMatchWildcard(t *testing.T) {
 		{"say_c?nto", "say canto", false, false},
 		{`"h*"`, `he said "hi"`, false, true},
 		{"*a*a*a*a*a*a*a*a*b", strings.Repeat("a", 500), false, false},
+		{"a burnt dog*", "a\u00a0burnt\u00a0dog\u00a0dreads", false, true},
+		{"burnt?dog", "burnt\u00a0dog", false, false}, // ? is still a word character only
+		// 64 characters, the most allowed: the last one decides.
+		{strings.Repeat("?", 63) + "z", strings.Repeat("a", 63) + "z", true, true},
+		{strings.Repeat("?", 63) + "z", strings.Repeat("a", 63) + "y", true, false},
 	}
 	for _, c := range cases {
 		if got := matchWildcard([]rune(c.pattern), []rune(c.text), c.whole); got != c.want {
