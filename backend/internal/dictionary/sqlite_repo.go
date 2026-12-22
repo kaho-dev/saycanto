@@ -308,8 +308,13 @@ func (r *SQLiteRepository) SearchWildcard(ctx context.Context, q SearchQuery) ([
 	defer rows.Close()
 
 	pattern := []rune(normalizeForExactMatch(q.Query))
+	var buf []rune // reused for every field, so a broad scan does not allocate per row
 	matches := func(text string, whole bool) bool {
-		return matchWildcard(pattern, []rune(strings.ToLower(text)), whole)
+		buf = buf[:0]
+		for _, c := range text {
+			buf = append(buf, unicode.ToLower(c))
+		}
+		return matchWildcard(pattern, buf, whole)
 	}
 	counts := TypeCounts{ByType: map[string]int{}}
 	var hits []wildcardHit
