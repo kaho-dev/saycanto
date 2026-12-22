@@ -14,6 +14,14 @@ func TestIsWildcardQuery(t *testing.T) {
 		{"wa?er", true},
 		{"*", true},
 		{"?", true},
+		{"?ater", true},
+		{"n?i5", true},
+		{"nei? hou*", true},
+		{"???", true},
+		{"what?", false},
+		{"how are you?", false},
+		{"what? why?", false},
+		{"wate?", false},
 		{"m4 goi*", true},
 		{"water", false},
 		{"", false},
@@ -48,6 +56,8 @@ func TestTranslateWildcard(t *testing.T) {
 		{"?*", "", false},
 		{"**", "", false},
 		{"???", "", false},
+		{"? ?", "", false}, // spaces are not literal characters
+		{"* *", "", false},
 		{strings.Repeat("a", 64) + "*", "", false}, // over the length bound
 		{strings.Repeat("a", 63) + "*", strings.Repeat("a", 63) + "%", true},
 	}
@@ -55,6 +65,41 @@ func TestTranslateWildcard(t *testing.T) {
 		got, ok := translateWildcard(c.in)
 		if ok != c.wantOK || got != c.want {
 			t.Errorf("translateWildcard(%q) = (%q, %v), want (%q, %v)", c.in, got, ok, c.want, c.wantOK)
+		}
+	}
+}
+
+func TestMatchWildcard(t *testing.T) {
+	cases := []struct {
+		pattern, text string
+		whole, want   bool
+	}{
+		{"w?t", "wet wipes", false, true},
+		{"w?t", "wet wipes", true, false},
+		{"w?t", "swat", false, false},
+		{"w*s", "wet bus", false, false}, // does not cross a space
+		{"w*r", "well-mannered", false, false},
+		{"wet w*", "wet wipes", true, true},
+		{"wa*", "a glass of water.", false, true},
+		{"wa*er", "water", true, true},
+		{"w??t", "wet", false, false},
+		{"h?llo", "say 'hello' twice", false, true},
+		{"don*", "don't", true, true},
+		{"don?t", "don't", false, true},
+		{"hello?", "'hello'", false, false},
+		{"maa1?3", "maa1*3", true, true},
+		{"maa1", "maa1*3", false, false},
+		{"100%*", "100% done", false, true},
+		{"100%*", "1000 done", false, false},
+		{"*%", "100%sure", false, true},
+		{"say_c?nto", "say_canto", true, true},
+		{"say_c?nto", "say canto", false, false},
+		{`"h*"`, `he said "hi"`, false, true},
+		{"*a*a*a*a*a*a*a*a*b", strings.Repeat("a", 500), false, false},
+	}
+	for _, c := range cases {
+		if got := matchWildcard([]rune(c.pattern), []rune(c.text), c.whole); got != c.want {
+			t.Errorf("matchWildcard(%q, %q, %v) = %v, want %v", c.pattern, c.text, c.whole, got, c.want)
 		}
 	}
 }

@@ -1,17 +1,22 @@
 package dictionary
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 )
 
 // senseRankPenalty is the Zipf-point cost per position the matching meaning sits down an entry's list.
-const senseRankPenalty = "0.3"
+const (
+	senseRankPenaltyZipf = 0.3
+	senseRankPenalty     = "0.3" // the same value, for SQL
+)
 
 // commonFilterSQL returns the WHERE fragment that keeps only common entries
 // (Zipf >= freqCommonThreshold), qualified with the given column alias ("e." or "").
@@ -166,9 +171,6 @@ func InsertEntries(ctx context.Context, db *sql.DB, entries []Entry) error {
 
 // Search queries entries_fts using FTS5 prefix matching and joins with entries.
 func (r *SQLiteRepository) Search(ctx context.Context, q SearchQuery) ([]Entry, error) {
-	if q.Wildcard {
-		return r.searchWildcard(ctx, q)
-	}
 	ftsExpr := buildFTSQuery(q.Query)
 	if q.WordType != "" && !q.JyutpingPrefix {
 		// Filtered lists use whole words, like CountTypes, so the list matches the chip's count.
@@ -273,49 +275,109 @@ func (r *SQLiteRepository) Search(ctx context.Context, q SearchQuery) ([]Entry, 
 	return entries, nil
 }
 
-// searchWildcard returns entries whose stored English or Jyutping text matches the
-// escaped LIKE pattern. Every pattern value is bound as a parameter, so literal
-// %, _ and quotes can never act as SQL wildcards or inject SQL.
-func (r *SQLiteRepository) searchWildcard(ctx context.Context, q SearchQuery) ([]Entry, error) {
+// wildcardHit is a confirmed wildcard match and what it is ranked by.
+type wildcardHit struct {
+	id            string
+	tier, curated int // 0 sorts first: whole meaning or reading; hand-curated
+	score         float64
+	register      int
+}
+
+// SearchWildcard scans the rows a parameterized, escaped LIKE lets through, confirms
+// each with matchWildcard, counts them, and loads only the best q.Limit in full.
+func (r *SQLiteRepository) SearchWildcard(ctx context.Context, q SearchQuery) ([]Entry, TypeCounts, error) {
 	querySQL := `
-		SELECT e.id, e.english_json, e.jyutping, e.traditional, e.simplified,
-		       e.part_of_speech, e.register, e.classifier, e.notes, e.examples_json, e.source, e.freq, e.word_types
+		SELECT e.id, f.english_text, e.jyutping, e.gloss_keys, e.source, e.freq, e.register, e.word_types
 		FROM entries_fts f
 		JOIN entries e ON e.id = f.id
 		WHERE (f.english_text LIKE ? ESCAPE '\' OR f.jyutping LIKE ? ESCAPE '\')
 	`
-	args := []any{q.WildcardPattern, q.WildcardPattern}
+	like := "%" + q.WildcardPattern + "%"
+	args := []any{like, like}
 	if q.Register != "" {
 		querySQL += ` AND (e.register = ? OR e.register = 'both')`
 		args = append(args, q.Register)
 	}
-	if q.WordType != "" {
-		querySQL += ` AND instr(e.word_types, '|' || ? || '|') > 0`
-		args = append(args, q.WordType)
-	}
 	if q.Common {
 		querySQL += ` AND ` + commonFilterSQL("e.")
 	}
-	querySQL += `
-		ORDER BY
-			CASE WHEN e.source = 'custom' THEN 0 ELSE 1 END,
-			e.freq DESC,
-			CASE WHEN e.register = 'spoken' THEN 0 WHEN e.register = 'both' THEN 1 ELSE 2 END,
-			e.id ASC
-		LIMIT ?
-	`
-	args = append(args, q.Limit)
-
 	rows, err := r.db.QueryContext(ctx, querySQL, args...)
 	if err != nil {
-		return nil, err
+		return nil, TypeCounts{}, fmt.Errorf("querying wildcard candidates: %w", err)
 	}
-	entries, err := scanEntries(rows)
-	rows.Close()
-	if err != nil {
-		return nil, err
+	defer rows.Close()
+
+	pattern := []rune(normalizeForExactMatch(q.Query))
+	matches := func(text string, whole bool) bool {
+		return matchWildcard(pattern, []rune(strings.ToLower(text)), whole)
 	}
-	return entries, nil
+	counts := TypeCounts{ByType: map[string]int{}}
+	var hits []wildcardHit
+	for rows.Next() {
+		var id, english, jyutping, keys, source, register, wordTypes string
+		var freq float64
+		if err := rows.Scan(&id, &english, &jyutping, &keys, &source, &freq, &register, &wordTypes); err != nil {
+			return nil, TypeCounts{}, fmt.Errorf("scanning wildcard candidate: %w", err)
+		}
+		hit := wildcardHit{id: id, curated: 1, score: freq, register: 2}
+		keyAt := slices.IndexFunc(strings.Split(strings.Trim(keys, "|"), "|"), func(k string) bool {
+			return matches(k, true)
+		})
+		if keyAt >= 0 {
+			hit.score -= senseRankPenaltyZipf * float64(keyAt)
+		} else if !matches(jyutping, true) {
+			if !matches(english, false) && !matches(jyutping, false) {
+				continue
+			}
+			hit.tier = 1
+		}
+		if source == SourceCustom {
+			hit.curated = 0
+		}
+		switch register {
+		case "spoken":
+			hit.register = 0
+		case "both":
+			hit.register = 1
+		}
+
+		types := splitWordTypes(wordTypes)
+		counts.Total++
+		for _, t := range types {
+			counts.ByType[t]++
+		}
+		if len(types) == 0 {
+			counts.Untyped++
+		}
+		if q.WordType == "" || slices.Contains(types, q.WordType) {
+			hits = append(hits, hit)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, TypeCounts{}, fmt.Errorf("reading wildcard candidates: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, TypeCounts{}, fmt.Errorf("closing wildcard candidates: %w", err)
+	}
+
+	slices.SortFunc(hits, func(a, b wildcardHit) int {
+		return cmp.Or(
+			cmp.Compare(a.tier, b.tier),
+			cmp.Compare(a.curated, b.curated),
+			cmp.Compare(b.score, a.score),
+			cmp.Compare(a.register, b.register),
+			cmp.Compare(a.id, b.id),
+		)
+	})
+	var entries []Entry
+	for _, hit := range hits[:min(len(hits), q.Limit)] {
+		entry, err := r.GetByID(ctx, hit.id)
+		if err != nil {
+			return nil, TypeCounts{}, fmt.Errorf("loading wildcard match %s: %w", hit.id, err)
+		}
+		entries = append(entries, *entry)
+	}
+	return entries, counts, nil
 }
 
 // searchContained returns entries whose traditional or simplified headword contains
@@ -495,9 +557,6 @@ func splitWordTypes(stored string) []string {
 // CountTypes counts the query's whole-word matches per word type in one pass. Prefix-only
 // matches ("some" for "so") are left out: they would make the counts meaningless.
 func (r *SQLiteRepository) CountTypes(ctx context.Context, q SearchQuery) (TypeCounts, error) {
-	if q.Wildcard {
-		return r.countTypesWildcard(ctx, q)
-	}
 	counts := TypeCounts{ByType: map[string]int{}}
 	cols := make([]string, 0, len(WordTypes)+2)
 	for _, t := range WordTypes { // fixed internal list, safe to inline
@@ -528,46 +587,6 @@ func (r *SQLiteRepository) CountTypes(ctx context.Context, q SearchQuery) (TypeC
 			WHERE entries_fts MATCH ?`
 		args = []any{ftsExpr}
 	}
-	if q.Register != "" {
-		querySQL += ` AND (e.register = ? OR e.register = 'both')`
-		args = append(args, q.Register)
-	}
-	if q.Common {
-		querySQL += ` AND ` + commonFilterSQL("e.")
-	}
-	values := make([]int, len(WordTypes)+2)
-	dest := make([]any, len(values))
-	for i := range values {
-		dest[i] = &values[i]
-	}
-	if err := r.db.QueryRowContext(ctx, querySQL, args...).Scan(dest...); err != nil {
-		return TypeCounts{}, err
-	}
-	for i, t := range WordTypes {
-		if values[i] > 0 {
-			counts.ByType[t] = values[i]
-		}
-	}
-	counts.Untyped = values[len(WordTypes)]
-	counts.Total = values[len(WordTypes)+1]
-	return counts, nil
-}
-
-// countTypesWildcard counts the wildcard query's matches per word type with the
-// same WHERE as searchWildcard, so total / typeCounts / untyped agree with the
-// returned entries. Like CountTypes, the WordType filter is ignored.
-func (r *SQLiteRepository) countTypesWildcard(ctx context.Context, q SearchQuery) (TypeCounts, error) {
-	counts := TypeCounts{ByType: map[string]int{}}
-	cols := make([]string, 0, len(WordTypes)+2)
-	for _, t := range WordTypes { // fixed internal list, safe to inline
-		cols = append(cols, `COALESCE(SUM(instr(e.word_types, '|`+t+`|') > 0), 0)`)
-	}
-	cols = append(cols, `COALESCE(SUM(e.word_types = ''), 0)`, `COUNT(*)`)
-
-	querySQL := `SELECT ` + strings.Join(cols, ", ") + `
-		FROM entries_fts f JOIN entries e ON e.id = f.id
-		WHERE (f.english_text LIKE ? ESCAPE '\' OR f.jyutping LIKE ? ESCAPE '\')`
-	args := []any{q.WildcardPattern, q.WildcardPattern}
 	if q.Register != "" {
 		querySQL += ` AND (e.register = ? OR e.register = 'both')`
 		args = append(args, q.Register)

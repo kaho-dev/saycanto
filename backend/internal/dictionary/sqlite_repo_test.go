@@ -525,11 +525,11 @@ func TestSQLiteRepositoryWildcardSearch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := idsOf(res.Entries); !reflect.DeepEqual(got, []string{"sap1"}) {
-			t.Errorf("w?t = %v, want [sap1]", got)
+		if got := idsOf(res.Entries); !reflect.DeepEqual(got, []string{"sap1", "wui2"}) {
+			t.Errorf("w?t = %v, want [sap1 wui2]", got)
 		}
-		if res.Total != 1 {
-			t.Errorf("w?t total = %d, want 1", res.Total)
+		if res.Total != 2 {
+			t.Errorf("w?t total = %d, want 2", res.Total)
 		}
 		res, err = svc.Search(ctx, SearchQuery{Query: "w??t", Limit: 50})
 		if err != nil {
@@ -618,6 +618,15 @@ func TestSQLiteRepositoryWildcardSearch(t *testing.T) {
 		}
 	})
 
+	t.Run("closed database returns an error", func(t *testing.T) {
+		closed := setupEmptyDB(t)
+		closed.Close()
+		_, _, err := NewSQLiteRepository(closed).SearchWildcard(ctx, SearchQuery{Query: "w*", WildcardPattern: "w%", Limit: 5})
+		if err == nil {
+			t.Fatal("expected an error")
+		}
+	})
+
 	t.Run("Han and plain queries are unchanged", func(t *testing.T) {
 		res, err := svc.Search(ctx, SearchQuery{Query: "water", Limit: 50})
 		if err != nil {
@@ -630,6 +639,49 @@ func TestSQLiteRepositoryWildcardSearch(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+func TestSQLiteRepositoryWildcardRanking(t *testing.T) {
+	db := setupEmptyDB(t)
+	seed := []Entry{
+		{ID: "inside", English: []string{"a cold zorb here"}, Jyutping: "aa1", Source: SourceCustom, Frequency: 6},
+		{ID: "curated", English: []string{"zorb"}, Jyutping: "bb1", Source: SourceCustom, Register: "formal", WordTypes: []string{"noun"}},
+		{ID: "buried", English: []string{"x; y; zorb"}, Jyutping: "cc1", Frequency: 4.5, Register: "spoken", WordTypes: []string{"noun"}},
+		{ID: "main", English: []string{"Zorb"}, Jyutping: "dd1", Frequency: 4, Register: "both", WordTypes: []string{"verb"}},
+		{ID: "tie-b", English: []string{"zorb"}, Jyutping: "ee1", Frequency: 2},
+		{ID: "tie-a", English: []string{"zorb"}, Jyutping: "ff1", Frequency: 2},
+		{ID: "reading", English: []string{"other"}, Jyutping: "zorb6", Frequency: 1},
+		{ID: "syllable", English: []string{"other"}, Jyutping: "gam1 zorb6", Frequency: 7},
+		{ID: "crossing", English: []string{"zo rb"}, Jyutping: "gg1"},
+	}
+	if err := InsertEntries(context.Background(), db, seed); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(NewSQLiteRepository(db))
+	cases := []struct {
+		q     SearchQuery
+		want  []string
+		total int
+	}{
+		{SearchQuery{Query: "z?rb*"}, []string{"curated", "main", "buried", "tie-a", "tie-b", "reading", "inside", "syllable"}, 8},
+		{SearchQuery{Query: "z?rb*", Limit: 2}, []string{"curated", "main"}, 8},
+		{SearchQuery{Query: "z?rb*", WordType: "noun"}, []string{"curated", "buried"}, 2},
+		{SearchQuery{Query: "z?rb*", Register: "spoken"}, []string{"main", "buried"}, 2},
+		{SearchQuery{Query: "z?rb*", Common: true}, []string{"buried", "inside", "syllable"}, 3},
+		{SearchQuery{Query: "gam? zo*"}, []string{"syllable"}, 1},
+	}
+	for _, c := range cases {
+		res, err := svc.Search(context.Background(), c.q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := idsOf(res.Entries); !reflect.DeepEqual(got, c.want) || res.Total != c.total {
+			t.Errorf("%+v = %v (total %d), want %v (total %d)", c.q, got, res.Total, c.want, c.total)
+		}
+		if c.q == cases[0].q && (res.TypeCounts["noun"] != 2 || res.TypeCounts["verb"] != 1 || res.Untyped != 5) {
+			t.Errorf("counts = %v, untyped %d", res.TypeCounts, res.Untyped)
+		}
+	}
 }
 
 func TestSQLiteRepositoryHanContainSearch(t *testing.T) {

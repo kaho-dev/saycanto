@@ -2,6 +2,7 @@ package dictionary
 
 import (
 	"context"
+	"fmt"
 	"strings"
 )
 
@@ -45,10 +46,10 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 
 	limit := clampLimit(q.Limit)
 
-	// Explicit wildcards (*, ?) take a separate LIKE path over the stored
-	// English/Jyutping text. Han and wildcard-free queries fall through unchanged.
+	// Explicit wildcards (*, ?) take a separate path over the stored
+	// English/Jyutping text. Han, wildcard-free queries and questions fall through.
 	if isWildcardQuery(trimmed) {
-		pattern, ok := translateWildcard(trimmed)
+		pattern, ok := translateWildcard(normalizeForExactMatch(trimmed))
 		if !ok {
 			return SearchResult{}, ErrInvalidPattern
 		}
@@ -102,31 +103,18 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 	return buildSearchResult(trimmed, wordType, entries, counts), nil
 }
 
-// searchWildcard runs the explicit-pattern search path: a parameterized, escaped
-// LIKE query with register/word-type filters, and counts consistent with it.
+// searchWildcard runs the explicit-pattern search path.
 func (s *serviceImpl) searchWildcard(ctx context.Context, query, pattern, register, wordType string, limit int, common bool) (SearchResult, error) {
-	wq := SearchQuery{
+	entries, counts, err := s.repo.SearchWildcard(ctx, SearchQuery{
 		Query:           query,
 		Register:        register,
 		WordType:        wordType,
 		Limit:           limit,
 		Common:          common,
-		Wildcard:        true,
-		WildcardPattern: pattern,
-	}
-	entries, err := s.repo.Search(ctx, wq)
-	if err != nil {
-		return SearchResult{}, err
-	}
-	counts, err := s.repo.CountTypes(ctx, SearchQuery{
-		Query:           query,
-		Register:        register,
-		Common:          common,
-		Wildcard:        true,
 		WildcardPattern: pattern,
 	})
 	if err != nil {
-		return SearchResult{}, err
+		return SearchResult{}, fmt.Errorf("searching wildcard pattern: %w", err)
 	}
 	return buildSearchResult(query, wordType, entries, counts), nil
 }

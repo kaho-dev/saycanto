@@ -26,6 +26,11 @@ func (c *Controller) RegisterRoutes(r chi.Router) {
 }
 
 // Search handles GET /api/search?q=...&limit=...&register=...&type=...
+//
+// In English and Jyutping queries * stands for zero or more characters and ? for
+// exactly one, within a word. A ? that no letter or digit follows is punctuation
+// ("what?") unless the query has another operator. Wildcard queries need a literal
+// character and may be at most 64 characters long, otherwise the response is 400.
 func (c *Controller) Search(w http.ResponseWriter, r *http.Request) {
 	q := SearchQuery{
 		Query:    r.URL.Query().Get("q"),
