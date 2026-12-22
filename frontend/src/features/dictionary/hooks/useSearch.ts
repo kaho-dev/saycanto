@@ -11,6 +11,8 @@ export interface UseSearchState {
   setRegister: (r: RegisterType) => void;
   wordType: WordType | "";
   setWordType: (t: WordType | "") => void;
+  commonOnly: boolean;
+  setCommonOnly: (v: boolean) => void;
   entries: DictionaryEntry[];
   total: number;
   typeCounts: Partial<Record<WordType, number>>;
@@ -23,6 +25,7 @@ export function useSearch(debounceMs = 200): UseSearchState {
   const [query, setQuery] = useState("");
   const [register, setRegister] = useState<RegisterType>("");
   const [wordType, setWordType] = useState<WordType | "">("");
+  const [commonOnly, setCommonOnly] = useState(false);
   const [entries, setEntries] = useState<DictionaryEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [typeCounts, setTypeCounts] = useState<Partial<Record<WordType, number>>>({});
@@ -51,6 +54,7 @@ export function useSearch(debounceMs = 200): UseSearchState {
           query: trimmed,
           register,
           wordType,
+          common: commonOnly,
           signal: controller.signal,
         });
         setEntries(res.entries);
@@ -70,7 +74,7 @@ export function useSearch(debounceMs = 200): UseSearchState {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, register, wordType, debounceMs]);
+  }, [query, register, wordType, commonOnly, debounceMs]);
 
   return {
     query,
@@ -79,6 +83,8 @@ export function useSearch(debounceMs = 200): UseSearchState {
     setRegister,
     wordType,
     setWordType,
+    commonOnly,
+    setCommonOnly,
     entries,
     total,
     typeCounts,

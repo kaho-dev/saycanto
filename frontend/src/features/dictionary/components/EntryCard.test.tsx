@@ -1,5 +1,6 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ComponentType } from "react";
 import type { DictionaryEntry } from "../types";
 import { TONE_CLASSES } from "../jyutpingTones";
 import { EntryCard } from "./EntryCard";
@@ -197,5 +198,155 @@ describe("EntryCard", () => {
     expect(screen.getByText(/唔該 · 唔该/)).toBeInTheDocument();
     expect(screen.getByText("thank you")).toBeInTheDocument();
     expect(screen.getByText("Excuse me, check please.")).toBeInTheDocument();
+  });
+
+  it("shows the frequency badge when a band is set and nothing when it is absent", () => {
+    const { rerender } = render(
+      <EntryCard
+        entries={[
+          {
+            id: "m4-goi1",
+            english: ["thank you"],
+            jyutping: "m4 goi1",
+            traditional: "唔該",
+            simplified: "唔该",
+            frequencyBand: "common",
+          },
+        ]}
+      />
+    );
+    expect(screen.getByText("Common")).toBeInTheDocument();
+
+    rerender(
+      <EntryCard
+        entries={[
+          {
+            id: "m4-goi1",
+            english: ["thank you"],
+            jyutping: "m4 goi1",
+            traditional: "唔該",
+            simplified: "唔该",
+          },
+        ]}
+      />
+    );
+    expect(screen.queryByText("Common")).not.toBeInTheDocument();
+    expect(screen.queryByText("Rare")).not.toBeInTheDocument();
+  });
+
+  it("shows the frequency badge on each reading in a grouped card", () => {
+    render(
+      <EntryCard
+        entries={[
+          {
+            id: "hek3-jaak3",
+            english: ["eat"],
+            jyutping: "jaak3",
+            traditional: "吃",
+            simplified: "吃",
+            frequencyBand: "common",
+          },
+          {
+            id: "hek3-hek3",
+            english: ["eat"],
+            jyutping: "hek3",
+            traditional: "吃",
+            simplified: "吃",
+            frequencyBand: "rare",
+          },
+        ]}
+      />
+    );
+    expect(screen.getByText("Common")).toBeInTheDocument();
+    expect(screen.getByText("Rare")).toBeInTheDocument();
+  });
+});
+
+describe("EntryCard save button", () => {
+  let EntryCardFresh: ComponentType<{ entries: DictionaryEntry[] }>;
+
+  beforeEach(async () => {
+    vi.resetModules();
+    localStorage.clear();
+    vi.restoreAllMocks();
+    const mod = await import("./EntryCard");
+    EntryCardFresh = mod.EntryCard;
+  });
+
+  it("renders a SaveButton on a single entry card", () => {
+    const entry: DictionaryEntry = {
+      id: "m4-goi1",
+      english: ["thank you"],
+      jyutping: "m4 goi1",
+      traditional: "唔該",
+      simplified: "唔该",
+    };
+
+    render(<EntryCardFresh entries={[entry]} />);
+
+    expect(
+      screen.getByRole("button", { name: "Save m4 goi1" })
+    ).toBeInTheDocument();
+  });
+
+  it("renders one SaveButton per reading in a grouped card", () => {
+    const entries: DictionaryEntry[] = [
+      {
+        id: "hek3-jaak3",
+        english: ["eat"],
+        jyutping: "jaak3",
+        traditional: "吃",
+        simplified: "吃",
+      },
+      {
+        id: "hek3-hek3",
+        english: ["eat"],
+        jyutping: "hek3",
+        traditional: "吃",
+        simplified: "吃",
+      },
+    ];
+
+    render(<EntryCardFresh entries={entries} />);
+
+    expect(
+      screen.getByRole("button", { name: "Save jaak3" })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Save hek3" })
+    ).toBeInTheDocument();
+  });
+
+  it("toggling one reading leaves the other untouched", () => {
+    const entries: DictionaryEntry[] = [
+      {
+        id: "hek3-jaak3",
+        english: ["eat"],
+        jyutping: "jaak3",
+        traditional: "吃",
+        simplified: "吃",
+      },
+      {
+        id: "hek3-hek3",
+        english: ["eat"],
+        jyutping: "hek3",
+        traditional: "吃",
+        simplified: "吃",
+      },
+    ];
+
+    render(<EntryCardFresh entries={entries} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Save jaak3" }));
+
+    expect(
+      screen.getByRole("button", { name: "Remove jaak3 from saved" })
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByRole("button", { name: "Save hek3" })
+    ).toHaveAttribute("aria-pressed", "false");
+    expect(
+      JSON.parse(localStorage.getItem("saycanto:saved-words") ?? "[]")
+    ).toEqual(["hek3-jaak3"]);
   });
 });

@@ -4,7 +4,9 @@ import { CopyButton } from "@/shared/ui/CopyButton";
 import { ListenButton } from "@/shared/ui/ListenButton";
 import type { DictionaryEntry, ExampleSentence } from "../types";
 import { WORD_TYPE_LABELS } from "../wordTypes";
+import { FrequencyBadge } from "./FrequencyBadge";
 import { RegisterBadge } from "./RegisterBadge";
+import { SaveButton } from "./SaveButton";
 import { ToneColoredJyutping } from "./ToneColoredJyutping";
 
 /** Runs of Chinese characters (and compatibility ideographs), tagged zh-Hant when rendered. */
@@ -134,13 +136,17 @@ export function EntryCard({ entries }: { entries: DictionaryEntry[] }) {
               </Link>
               <CopyButton text={entry.jyutping} label={`Jyutping ${entry.jyutping}`} />
               <ListenButton text={entry.traditional} label={entry.traditional} />
+              <SaveButton id={entry.id} label={entry.jyutping} />
             </div>
             <p className="mt-0.5 text-sm text-slate-500">
               <span lang="zh-Hant">{charactersLabel(entry)}</span>
               {typeLabel(entry) ? ` · ${typeLabel(entry)}` : ""}
             </p>
           </div>
-          <RegisterBadge register={entry.register} />
+          <div className="flex items-center gap-2">
+            <FrequencyBadge band={entry.frequencyBand} />
+            <RegisterBadge register={entry.register} />
+          </div>
         </div>
         <ReadingBody entry={entry} />
       </article>
@@ -170,6 +176,8 @@ export function EntryCard({ entries }: { entries: DictionaryEntry[] }) {
                 text={reading.traditional}
                 label={reading.traditional}
               />
+              <SaveButton id={reading.id} label={reading.jyutping} />
+              <FrequencyBadge band={reading.frequencyBand} />
               <RegisterBadge register={reading.register} />
             </div>
             {typeLabel(reading) && (

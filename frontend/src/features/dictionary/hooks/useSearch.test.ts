@@ -62,4 +62,64 @@ describe("useSearch", () => {
 
     expect(result.current.error).toBe("Network error");
   });
+
+  it("refetches with common=true when commonOnly is toggled on, composing with register and wordType", async () => {
+    const spy = vi.spyOn(api, "searchDictionary").mockResolvedValue({
+      query: "thank",
+      total: 0,
+      entries: [],
+    });
+
+    const { result } = renderHook(() => useSearch(100));
+    act(() => {
+      result.current.setQuery("thank");
+      result.current.setRegister("spoken");
+      result.current.setWordType("expression");
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(100);
+    });
+
+    expect(spy).toHaveBeenCalledWith({
+      query: "thank",
+      register: "spoken",
+      wordType: "expression",
+      common: false,
+      signal: expect.anything(),
+    });
+
+    act(() => {
+      result.current.setCommonOnly(true);
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(100);
+    });
+
+    expect(spy).toHaveBeenLastCalledWith({
+      query: "thank",
+      register: "spoken",
+      wordType: "expression",
+      common: true,
+      signal: expect.anything(),
+    });
+  });
+
+  it("makes no request when the query is empty, even if commonOnly is toggled", async () => {
+    const spy = vi.spyOn(api, "searchDictionary").mockResolvedValue({
+      query: "",
+      total: 0,
+      entries: [],
+    });
+
+    const { result } = renderHook(() => useSearch(100));
+    act(() => {
+      result.current.setCommonOnly(true);
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(100);
+    });
+
+    expect(spy).not.toHaveBeenCalled();
+    expect(result.current.entries).toEqual([]);
+  });
 });

@@ -1,9 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { EntryCard } from "@/features/dictionary/components/EntryCard";
 import { SearchBar } from "@/features/dictionary/components/SearchBar";
 import { SuggestionChips } from "@/features/dictionary/components/SuggestionChips";
 import { ToneLegend } from "@/features/dictionary/components/ToneLegend";
+import { CommonOnlyToggle } from "@/features/dictionary/components/CommonOnlyToggle";
 import { WordTypeChips } from "@/features/dictionary/components/WordTypeChips";
 import { groupByCharacters } from "@/features/dictionary/groupEntries";
 import { useSearch } from "@/features/dictionary/hooks/useSearch";
@@ -17,6 +19,8 @@ export default function HomePage() {
     setRegister,
     wordType,
     setWordType,
+    commonOnly,
+    setCommonOnly,
     entries,
     total,
     typeCounts,
@@ -38,6 +42,14 @@ export default function HomePage() {
         <p className="mt-2 text-sm text-slate-600">
           Open-source English → Cantonese dictionary with Jyutping first.
         </p>
+        <nav className="mt-3">
+          <Link
+            href="/saved"
+            className="text-sm font-medium text-indigo-600 hover:underline"
+          >
+            Saved words
+          </Link>
+        </nav>
       </header>
 
       <SearchBar
@@ -54,12 +66,15 @@ export default function HomePage() {
       </div>
 
       {isSearching && (
-        <WordTypeChips
-          counts={typeCounts}
-          untyped={untyped}
-          active={wordType}
-          onChange={setWordType}
-        />
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <WordTypeChips
+            counts={typeCounts}
+            untyped={untyped}
+            active={wordType}
+            onChange={setWordType}
+          />
+          <CommonOnlyToggle active={commonOnly} onChange={setCommonOnly} />
+        </div>
       )}
 
       <section className="mt-6 space-y-4">
