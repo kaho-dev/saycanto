@@ -8,8 +8,8 @@ import (
 	"unicode"
 )
 
-// maxWildcardPatternLen is the longest wildcard query accepted. Longer patterns
-// would scan the whole database and can surprise learners, so they are rejected.
+// maxWildcardPatternLen is the longest wildcard query accepted. Every wildcard
+// query reads the whole database; the bound limits the matching work per entry.
 const maxWildcardPatternLen = 64
 
 // ErrInvalidPattern is returned for wildcard queries with no literal character
@@ -34,8 +34,9 @@ func isWildcardQuery(s string) bool {
 // * becomes % (zero or more characters) and ? becomes _ (exactly one). Literal
 // backslash, % and _ in the query are escaped with the backslash escape character
 // so they never act as SQL wildcards. A space becomes _ so that the prefilter also
-// lets a stored non-breaking space through; matchWildcard decides. ok is false when the pattern holds no
-// literal character at all or is longer than maxWildcardPatternLen.
+// lets a stored non-breaking space through; matchWildcard decides. ok is false
+// when the pattern holds no literal character at all or is longer than
+// maxWildcardPatternLen.
 func translateWildcard(s string) (string, bool) {
 	if len(s) > maxWildcardPatternLen {
 		return "", false

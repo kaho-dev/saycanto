@@ -19,12 +19,13 @@ type Service interface {
 }
 
 type serviceImpl struct {
-	repo Repository
+	repo      Repository
+	wildcards *scanGate
 }
 
 // NewService constructs a dictionary Service with an injected Repository.
 func NewService(repo Repository) Service {
-	return &serviceImpl{repo: repo}
+	return &serviceImpl{repo: repo, wildcards: newScanGate(maxConcurrentWildcardScans, wildcardSlotWait)}
 }
 
 // Search normalizes the query, enforces limits, and delegates to the repository.
@@ -106,8 +107,14 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 	return buildSearchResult(trimmed, wordType, entries, counts), nil
 }
 
-// searchWildcard runs the explicit-pattern search path.
+// searchWildcard runs the explicit-pattern search path, a few at a time.
 func (s *serviceImpl) searchWildcard(ctx context.Context, query, collapsed, pattern, register, wordType string, limit int, common bool) (SearchResult, error) {
+	release, err := s.wildcards.acquire(ctx)
+	if err != nil {
+		return SearchResult{}, err
+	}
+	defer release()
+
 	entries, counts, err := s.repo.SearchWildcard(ctx, SearchQuery{
 		Query:           collapsed,
 		Register:        register,

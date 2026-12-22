@@ -117,6 +117,29 @@ func TestControllerSearch(t *testing.T) {
 	})
 }
 
+func TestControllerSearchBusy(t *testing.T) {
+	r := chi.NewRouter()
+	NewController(&mockService{
+		searchFn: func(ctx context.Context, q SearchQuery) (SearchResult, error) {
+			return SearchResult{}, ErrSearchBusy
+		},
+	}).RegisterRoutes(r)
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?q=s*", nil))
+
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "1" {
+		t.Fatalf("got %d, Retry-After %q", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	var body map[string]string
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatalf("decode error: %v", err)
+	}
+	if body["error"] != ErrSearchBusy.Error() {
+		t.Fatalf("body = %+v", body)
+	}
+}
+
 func TestControllerSearchCommon(t *testing.T) {
 	cases := []struct {
 		query string
