@@ -8,6 +8,9 @@ import (
 	"github.com/kaho-dev/saycanto/backend/internal/shared/httputil"
 )
 
+// busyRetryAfterSeconds is the Retry-After sent with a 503 for a busy search.
+const busyRetryAfterSeconds = "1"
+
 // Controller handles HTTP requests for the dictionary feature.
 type Controller struct {
 	service Service
@@ -26,6 +29,12 @@ func (c *Controller) RegisterRoutes(r chi.Router) {
 }
 
 // Search handles GET /api/search?q=...&limit=...&register=...&type=...
+//
+// In English and Jyutping queries * stands for zero or more characters and ? for
+// exactly one, within a word. A ? that no letter or digit follows is punctuation
+// ("what?") unless the query has another operator. Wildcard queries need a literal
+// character and may be at most 64 characters long, otherwise the response is 400.
+// Only a few run at once; when none frees up in time the response is 503.
 func (c *Controller) Search(w http.ResponseWriter, r *http.Request) {
 	q := SearchQuery{
 		Query:    r.URL.Query().Get("q"),
@@ -37,7 +46,12 @@ func (c *Controller) Search(w http.ResponseWriter, r *http.Request) {
 
 	result, err := c.service.Search(r.Context(), q)
 	if err != nil {
-		if errors.Is(err, ErrInvalidInput) {
+		if errors.Is(err, ErrSearchBusy) {
+			w.Header().Set("Retry-After", busyRetryAfterSeconds)
+			httputil.WriteError(w, http.StatusServiceUnavailable, ErrSearchBusy.Error())
+			return
+		}
+		if errors.Is(err, ErrInvalidInput) || errors.Is(err, ErrInvalidPattern) {
 			httputil.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}

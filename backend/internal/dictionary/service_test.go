@@ -3,10 +3,12 @@ package dictionary
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
 type mockRepo struct {
+	wildcardFn   func(ctx context.Context, q SearchQuery) ([]Entry, TypeCounts, error)
 	searchFn     func(ctx context.Context, q SearchQuery) ([]Entry, error)
 	getByIDFn    func(ctx context.Context, id string) (*Entry, error)
 	listFn       func(ctx context.Context, q ListQuery) ([]Entry, int, error)
@@ -25,6 +27,10 @@ func (m *mockRepo) CountTypes(ctx context.Context, q SearchQuery) (TypeCounts, e
 
 func (m *mockRepo) Search(ctx context.Context, q SearchQuery) ([]Entry, error) {
 	return m.searchFn(ctx, q)
+}
+
+func (m *mockRepo) SearchWildcard(ctx context.Context, q SearchQuery) ([]Entry, TypeCounts, error) {
+	return m.wildcardFn(ctx, q)
 }
 
 func (m *mockRepo) GetByID(ctx context.Context, id string) (*Entry, error) {
@@ -336,6 +342,113 @@ func TestServiceSearchCommonOnly(t *testing.T) {
 	}
 	if gotSearch.Common || gotCount.Common {
 		t.Errorf("unfiltered search set Common: search %v count %v", gotSearch.Common, gotCount.Common)
+	}
+}
+
+func TestServiceSearchWildcard(t *testing.T) {
+	t.Run("routes wildcard query with translated pattern and filters", func(t *testing.T) {
+		var got SearchQuery
+		svc := NewService(&mockRepo{
+			wildcardFn: func(ctx context.Context, q SearchQuery) ([]Entry, TypeCounts, error) {
+				got = q
+				return []Entry{{ID: "seoi2"}}, TypeCounts{Total: 1, ByType: map[string]int{"noun": 1}}, nil
+			},
+		})
+		res, err := svc.Search(context.Background(), SearchQuery{
+			Query: "Wa?er  c*", Register: " spoken ", WordType: " noun ", Common: true, Limit: 10,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := SearchQuery{Query: "wa?er c*", WildcardPattern: "wa_er_c%", Register: "spoken", WordType: "noun", Common: true, Limit: 10}
+		if got != want {
+			t.Fatalf("repo query = %+v, want %+v", got, want)
+		}
+		if res.Total != 1 || res.TypeCounts["noun"] != 1 {
+			t.Fatalf("result = %+v", res)
+		}
+	})
+
+	t.Run("collapses a star run before the repository sees it", func(t *testing.T) {
+		var got SearchQuery
+		svc := NewService(&mockRepo{
+			wildcardFn: func(ctx context.Context, q SearchQuery) ([]Entry, TypeCounts, error) {
+				got = q
+				return nil, TypeCounts{}, nil
+			},
+		})
+		typed := strings.Repeat("*", 63) + "a" // exactly 64 characters as typed
+		res, err := svc.Search(context.Background(), SearchQuery{Query: typed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Query != "*a" || got.WildcardPattern != "%a" || res.Query != typed {
+			t.Fatalf("repo got %q / %q, response query %q", got.Query, got.WildcardPattern, res.Query)
+		}
+	})
+
+	t.Run("wraps repository errors", func(t *testing.T) {
+		boom := errors.New("boom")
+		svc := NewService(&mockRepo{
+			wildcardFn: func(ctx context.Context, q SearchQuery) ([]Entry, TypeCounts, error) {
+				return nil, TypeCounts{}, boom
+			},
+		})
+		if _, err := svc.Search(context.Background(), SearchQuery{Query: "wa*"}); !errors.Is(err, boom) {
+			t.Fatalf("want wrapped boom, got %v", err)
+		}
+	})
+
+	t.Run("rejects patterns with no literal character or over length", func(t *testing.T) {
+		svc := NewService(&mockRepo{
+			wildcardFn: func(ctx context.Context, q SearchQuery) ([]Entry, TypeCounts, error) {
+				t.Fatal("repo should not be called for invalid patterns")
+				return nil, TypeCounts{}, nil
+			},
+		})
+		for _, q := range []string{"*", "?*", "**", "???", strings.Repeat("a", 65) + "*", strings.Repeat("*", 64) + "a"} {
+			_, err := svc.Search(context.Background(), SearchQuery{Query: q})
+			if !errors.Is(err, ErrInvalidPattern) {
+				t.Errorf("%q: want ErrInvalidPattern, got %v", q, err)
+			}
+		}
+	})
+
+	t.Run("Han and plain queries stay on the normal path", func(t *testing.T) {
+		svc := NewService(&mockRepo{
+			searchFn: func(ctx context.Context, q SearchQuery) ([]Entry, error) {
+				return []Entry{{ID: "seoi2"}}, nil
+			},
+			defaultTotal: 1,
+			wildcardFn: func(ctx context.Context, q SearchQuery) ([]Entry, TypeCounts, error) {
+				t.Errorf("%q: expected non-wildcard path", q.Query)
+				return nil, TypeCounts{}, nil
+			},
+		})
+		for _, q := range []string{"water", "水*", "*水", "thank you"} {
+			if _, err := svc.Search(context.Background(), SearchQuery{Query: q}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
+func TestServiceSearchQuestionsStayOrdinary(t *testing.T) {
+	long := "how do you politely ask somebody where the nearest railway station is?"
+	for _, q := range []string{"what?", "how are you?", "what? why?", long} {
+		var got string
+		svc := NewService(&mockRepo{
+			searchFn: func(ctx context.Context, sq SearchQuery) ([]Entry, error) {
+				got = sq.Query
+				return []Entry{{ID: "a"}}, nil
+			},
+		})
+		if _, err := svc.Search(context.Background(), SearchQuery{Query: q}); err != nil {
+			t.Fatalf("%q: %v", q, err)
+		}
+		if got != q {
+			t.Errorf("%q: ordinary search got %q", q, got)
+		}
 	}
 }
 

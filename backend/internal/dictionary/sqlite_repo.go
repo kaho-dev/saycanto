@@ -1,17 +1,22 @@
 package dictionary
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 )
 
 // senseRankPenalty is the Zipf-point cost per position the matching meaning sits down an entry's list.
-const senseRankPenalty = "0.3"
+const (
+	senseRankPenaltyZipf = 0.3
+	senseRankPenalty     = "0.3" // the same value, for SQL
+)
 
 // commonFilterSQL returns the WHERE fragment that keeps only common entries
 // (Zipf >= freqCommonThreshold), qualified with the given column alias ("e." or "").
@@ -268,6 +273,116 @@ func (r *SQLiteRepository) Search(ctx context.Context, q SearchQuery) ([]Entry, 
 		entries = append(entries, extra...)
 	}
 	return entries, nil
+}
+
+// wildcardHit is a confirmed wildcard match and what it is ranked by.
+type wildcardHit struct {
+	id            string
+	tier, curated int // 0 sorts first: whole meaning or reading; hand-curated
+	score         float64
+	register      int
+}
+
+// SearchWildcard scans the rows a parameterized, escaped LIKE lets through, confirms
+// each with matchWildcard, counts them, and loads only the best q.Limit in full.
+func (r *SQLiteRepository) SearchWildcard(ctx context.Context, q SearchQuery) ([]Entry, TypeCounts, error) {
+	querySQL := `
+		SELECT e.id, f.english_text, e.jyutping, e.gloss_keys, e.source, e.freq, e.register, e.word_types
+		FROM entries_fts f
+		JOIN entries e ON e.id = f.id
+		WHERE (f.english_text LIKE ? ESCAPE '\' OR f.jyutping LIKE ? ESCAPE '\')
+	`
+	like := "%" + q.WildcardPattern + "%"
+	args := []any{like, like}
+	if q.Register != "" {
+		querySQL += ` AND (e.register = ? OR e.register = 'both')`
+		args = append(args, q.Register)
+	}
+	if q.Common {
+		querySQL += ` AND ` + commonFilterSQL("e.")
+	}
+	rows, err := r.db.QueryContext(ctx, querySQL, args...)
+	if err != nil {
+		return nil, TypeCounts{}, fmt.Errorf("querying wildcard candidates: %w", err)
+	}
+	defer rows.Close()
+
+	pattern := []rune(normalizeForExactMatch(q.Query))
+	var buf []rune // reused for every field, so a broad scan does not allocate per row
+	matches := func(text string, whole bool) bool {
+		buf = buf[:0]
+		for _, c := range text {
+			buf = append(buf, unicode.ToLower(c))
+		}
+		return matchWildcard(pattern, buf, whole)
+	}
+	counts := TypeCounts{ByType: map[string]int{}}
+	var hits []wildcardHit
+	for rows.Next() {
+		var id, english, jyutping, keys, source, register, wordTypes string
+		var freq float64
+		if err := rows.Scan(&id, &english, &jyutping, &keys, &source, &freq, &register, &wordTypes); err != nil {
+			return nil, TypeCounts{}, fmt.Errorf("scanning wildcard candidate: %w", err)
+		}
+		hit := wildcardHit{id: id, curated: 1, score: freq, register: 2}
+		keyAt := slices.IndexFunc(strings.Split(strings.Trim(keys, "|"), "|"), func(k string) bool {
+			return matches(k, true)
+		})
+		if keyAt >= 0 {
+			hit.score -= senseRankPenaltyZipf * float64(keyAt)
+		} else if !matches(jyutping, true) {
+			if !matches(english, false) && !matches(jyutping, false) {
+				continue
+			}
+			hit.tier = 1
+		}
+		if source == SourceCustom {
+			hit.curated = 0
+		}
+		switch register {
+		case "spoken":
+			hit.register = 0
+		case "both":
+			hit.register = 1
+		}
+
+		types := splitWordTypes(wordTypes)
+		counts.Total++
+		for _, t := range types {
+			counts.ByType[t]++
+		}
+		if len(types) == 0 {
+			counts.Untyped++
+		}
+		if q.WordType == "" || slices.Contains(types, q.WordType) {
+			hits = append(hits, hit)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, TypeCounts{}, fmt.Errorf("reading wildcard candidates: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, TypeCounts{}, fmt.Errorf("closing wildcard candidates: %w", err)
+	}
+
+	slices.SortFunc(hits, func(a, b wildcardHit) int {
+		return cmp.Or(
+			cmp.Compare(a.tier, b.tier),
+			cmp.Compare(a.curated, b.curated),
+			cmp.Compare(b.score, a.score),
+			cmp.Compare(a.register, b.register),
+			cmp.Compare(a.id, b.id),
+		)
+	})
+	var entries []Entry
+	for _, hit := range hits[:min(len(hits), q.Limit)] {
+		entry, err := r.GetByID(ctx, hit.id)
+		if err != nil {
+			return nil, TypeCounts{}, fmt.Errorf("loading wildcard match %s: %w", hit.id, err)
+		}
+		entries = append(entries, *entry)
+	}
+	return entries, counts, nil
 }
 
 // searchContained returns entries whose traditional or simplified headword contains
