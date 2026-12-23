@@ -1,7 +1,6 @@
 package main
 
 import (
-	"database/sql"
 	"flag"
 	"log"
 	"net/http"
@@ -22,7 +21,7 @@ func main() {
 	corsOrigin := flag.String("cors", envOr("CORS_ORIGIN", "*"), "allowed CORS origin")
 	flag.Parse()
 
-	db, err := sql.Open("sqlite", *dbPath)
+	db, err := dictionary.OpenDB(*dbPath)
 	if err != nil {
 		log.Fatalf("failed to open sqlite db: %v", err)
 	}

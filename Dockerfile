@@ -6,7 +6,7 @@
 # and checks its SHA-256. Pass --build-arg DICT_URL= (empty) to build only the curated words
 # from data/custom.json instead, e.g. for a quick local test.
 
-FROM golang:1.23-alpine AS builder
+FROM golang:1.27-alpine AS builder
 WORKDIR /app/backend
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
