@@ -83,11 +83,17 @@ func TestEndsShortSkipsHan(t *testing.T) {
 }
 
 // For every code point, a key has as many words as the index reads, and tokens
-// that share a key are read as the same words.
+// that share a key are read as the same words. With the race detector on, only the
+// code points of subsetRunes are checked, so run the tests without it as well when
+// the SQLite module is upgraded.
 func TestIndexKeyAgreesWithTokenizer(t *testing.T) {
+	var subset map[rune]bool // nil checks every code point
+	if raceEnabled {
+		subset = subsetRunes()
+	}
 	var tokens []string
 	for r := rune(1); r <= unicode.MaxRune; r++ {
-		if utf8.ValidRune(r) {
+		if utf8.ValidRune(r) && (subset == nil || subset[r]) {
 			tokens = append(tokens, string(r), "q"+string(r)+"q")
 		}
 	}
@@ -117,6 +123,45 @@ func TestIndexKeyAgreesWithTokenizer(t *testing.T) {
 			t.FailNow()
 		}
 	}
+}
+
+// subsetRunes picks the low code points, every symbol, mark and separator, the
+// code points at and beside each table bound, and an even sample of the rest.
+func subsetRunes() map[rune]bool {
+	picked := map[rune]bool{0xFFFE: true, 0xFFFF: true}
+	for r := rune(1); r <= unicode.MaxRune; r++ {
+		if r < 0x3100 || r%97 == 0 || unicode.In(r, unicode.P, unicode.S, unicode.Z, unicode.M, unicode.Cc, unicode.Cf) {
+			picked[r] = true
+		}
+	}
+	around := func(low, high rune) {
+		for _, r := range []rune{low - 1, low, high, high + 1} {
+			picked[r] = true
+		}
+	}
+	for _, span := range splitRanges {
+		around(span[0], span[1])
+	}
+	for _, span := range removedMarks.R16 {
+		for r := rune(span.Lo); r <= rune(span.Hi); r += rune(span.Stride) {
+			around(r, r)
+		}
+	}
+	for _, letters := range foldedLetters {
+		for _, r := range letters {
+			picked[r] = true
+		}
+	}
+	// The bounds in isIdeograph.
+	around(0x3005, 0x3007)
+	around(0x3021, 0x3029)
+	around(0x3038, 0x303B)
+	around(0x3400, 0x4DBF)
+	around(0x4E00, 0x9FFF)
+	around(0xF900, 0xFAFF)
+	around(0x16FE2, 0x16FF6)
+	around(0x20000, 0x3FFFF)
+	return picked
 }
 
 // indexWords returns, for each token, the words the production index reads in it.
