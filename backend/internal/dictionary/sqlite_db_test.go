@@ -88,11 +88,11 @@ func TestCancelledQueriesReleaseReadLock(t *testing.T) {
 
 func TestOpenDBSettings(t *testing.T) {
 	db, _ := openFileDB(t, 1)
-	if got := db.Stats().MaxOpenConnections; got != 8 {
-		t.Fatalf("max open connections = %d, want 8", got)
+	if got := db.Stats().MaxOpenConnections; got != 12 {
+		t.Fatalf("max open connections = %d, want 12", got)
 	}
 	var conns []*sql.Conn
-	for range 8 {
+	for range 12 {
 		conn, err := db.Conn(context.Background())
 		if err != nil {
 			t.Fatalf("connection: %v", err)
@@ -111,8 +111,8 @@ func TestOpenDBSettings(t *testing.T) {
 			t.Fatalf("release connection: %v", err)
 		}
 	}
-	if got := db.Stats().Idle; got != 8 {
-		t.Fatalf("idle connections = %d, want 8", got)
+	if got := db.Stats().Idle; got != 12 {
+		t.Fatalf("idle connections = %d, want 12", got)
 	}
 }
 

@@ -6,9 +6,9 @@ import (
 )
 
 const (
-	// maxDBConns bounds memory, as each connection has its own page cache, while leaving
-	// enough connections that short searches are not stuck behind broad ones.
-	maxDBConns = 8
+	// maxDBConns bounds memory, as each connection has its own page cache. It stays above
+	// the handful of searches usually in flight, so short ones do not queue behind broad ones.
+	maxDBConns = 12
 	// busyTimeoutMillis is how long a connection waits for a lock before SQLITE_BUSY.
 	busyTimeoutMillis = 5000
 )
