@@ -220,8 +220,9 @@ func TestServiceNormalizesCompactJyutpingEndToEnd(t *testing.T) {
 		{"nei5 hou2", "", "nei5-hou2", 1, "interjection"},
 		{"water", "", "seoi2", 1, "noun"},
 		// A single-syllable prefix query stays unchanged: "goi" prefix-matches the
-		// stored "goi1" in the entry list, but whole-word counting (as before) finds none.
-		{"goi", "", "m4-goi1", 0, ""},
+		// stored "goi1" in the entry list. Whole-word counting finds none, so the
+		// total falls back to the number of entries returned.
+		{"goi", "", "m4-goi1", 1, ""},
 		// Ambiguous English words must not enter the Jyutping retry, so they
 		// return nothing instead of surfacing unrelated Cantonese entries.
 		{"bean", "", "", 0, ""},

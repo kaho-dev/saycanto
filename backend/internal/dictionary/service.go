@@ -4,11 +4,14 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
 	defaultSearchLimit = 20
 	maxSearchLimit     = 50
+	maxSearchChars     = 200
+	maxSearchWords     = 25
 )
 
 // Service defines business operations for the dictionary feature.
@@ -29,6 +32,8 @@ func NewService(repo Repository) Service {
 }
 
 // Search normalizes the query, enforces limits, and delegates to the repository.
+// Ordinary (non-wildcard) search text over maxSearchChars characters or
+// maxSearchWords words is rejected with ErrInvalidInput.
 func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, error) {
 	trimmed := strings.TrimSpace(q.Query)
 	if trimmed == "" {
@@ -60,10 +65,19 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 		return s.searchWildcard(ctx, trimmed, collapsed, pattern, register, wordType, limit, q.Common)
 	}
 
+	if utf8.RuneCountInString(trimmed) > maxSearchChars || len(ftsTokens(trimmed)) > maxSearchWords {
+		return SearchResult{}, fmt.Errorf("%w: search text can be at most %d characters and %d words",
+			ErrInvalidInput, maxSearchChars, maxSearchWords)
+	}
+
 	// Compact and tone-less Jyutping ("mgoi", "m4goi1", "m goi", "nei hou") is
 	// normalised to spaced syllables and matched with prefix FTS so tone-less
 	// syllables find their stored toned forms. English queries are left alone.
 	normalized, jyutpingPrefix, isJyutping := classifyJyutping(trimmed)
+	// The word limit also applies to the split form; past it, search only as typed.
+	if len(strings.Fields(normalized)) > maxSearchWords {
+		normalized, jyutpingPrefix, isJyutping = trimmed, false, false
+	}
 
 	// Search the query exactly as typed first, so normal English queries behave
 	// exactly as before. Only when nothing matches do we retry with the spaced
@@ -130,7 +144,8 @@ func (s *serviceImpl) searchWildcard(ctx context.Context, query, collapsed, patt
 }
 
 // buildSearchResult assembles a SearchResult from entries and counts, applying
-// the nil->empty-slice guarantee and the word-type-aware total.
+// the nil->empty-slice guarantee and the word-type-aware total. Without a type
+// filter the total is never less than the number of entries returned.
 func buildSearchResult(query, wordType string, entries []Entry, counts TypeCounts) SearchResult {
 	if entries == nil {
 		entries = []Entry{}
@@ -138,7 +153,7 @@ func buildSearchResult(query, wordType string, entries []Entry, counts TypeCount
 	if counts.ByType == nil {
 		counts.ByType = map[string]int{}
 	}
-	total := counts.Total
+	total := max(counts.Total, len(entries))
 	if wordType != "" {
 		total = counts.ByType[wordType]
 	}

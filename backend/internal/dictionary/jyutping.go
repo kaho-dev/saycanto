@@ -113,29 +113,37 @@ func weakJyutpingFinal(s string) bool {
 	return false
 }
 
+// maxSyllableBytes is the longest valid syllable: a two-letter initial, a
+// four-letter final and a tone digit.
+const maxSyllableBytes = 7
+
 // segmentJyutping splits s into the fewest valid Jyutping syllables that cover
 // the whole string, or returns nil when no full split exists. Fewest syllables
 // (the longest syllables) wins because that matches how the word is spoken and
-// avoids breaking words like "ding" into "di ng".
+// avoids breaking words like "ding" into "di ng". Among equally short splits the
+// longest first syllable wins.
 func segmentJyutping(s string) []string {
-	var best []string
-	var cur []string
-	var backtrack func(pos int)
-	backtrack = func(pos int) {
-		if pos == len(s) {
-			if best == nil || len(cur) < len(best) {
-				best = append([]string(nil), cur...)
+	// count[pos] is the fewest syllables covering s[pos:] (0 at the end of s, or
+	// when there is no split); next[pos] is where the first of them ends (0 when
+	// there is no split). Both are filled from the end of s backwards.
+	count := make([]int, len(s)+1)
+	next := make([]int, len(s)+1)
+	for pos := len(s) - 1; pos >= 0; pos-- {
+		for end := min(len(s), pos+maxSyllableBytes); end > pos; end-- {
+			if end < len(s) && next[end] == 0 {
+				continue
 			}
-			return
-		}
-		for end := len(s); end > pos; end-- {
+			if next[pos] != 0 && count[end]+1 >= count[pos] {
+				continue
+			}
 			if jyutpingSyllableRe.MatchString(s[pos:end]) {
-				cur = append(cur, s[pos:end])
-				backtrack(end)
-				cur = cur[:len(cur)-1]
+				count[pos], next[pos] = count[end]+1, end
 			}
 		}
 	}
-	backtrack(0)
-	return best
+	var syllables []string
+	for pos := 0; next[pos] != 0; pos = next[pos] {
+		syllables = append(syllables, s[pos:next[pos]])
+	}
+	return syllables
 }

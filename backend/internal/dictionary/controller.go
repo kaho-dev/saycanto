@@ -35,6 +35,9 @@ func (c *Controller) RegisterRoutes(r chi.Router) {
 // ("what?") unless the query has another operator. Wildcard queries need a literal
 // character and may be at most 64 characters long, otherwise the response is 400.
 // Only a few run at once; when none frees up in time the response is 503.
+//
+// Other search text may be at most 200 characters and 25 words (400). Without a
+// type filter, total is never less than the number of entries returned.
 func (c *Controller) Search(w http.ResponseWriter, r *http.Request) {
 	q := SearchQuery{
 		Query:    r.URL.Query().Get("q"),

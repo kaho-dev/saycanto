@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -72,6 +74,30 @@ func TestControllerSearch(t *testing.T) {
 
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("returns a JSON error for a wrapped ErrInvalidInput", func(t *testing.T) {
+		r := chi.NewRouter()
+		NewController(&mockService{
+			searchFn: func(ctx context.Context, q SearchQuery) (SearchResult, error) {
+				return SearchResult{}, fmt.Errorf("%w: search text is too long", ErrInvalidInput)
+			},
+		}).RegisterRoutes(r)
+
+		req := httptest.NewRequest(http.MethodGet, "/api/search?q=test", nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d", rec.Code)
+		}
+		var body map[string]string
+		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+			t.Fatalf("decode error: %v", err)
+		}
+		if !strings.Contains(body["error"], "too long") {
+			t.Errorf("error = %q", body["error"])
 		}
 	})
 

@@ -669,7 +669,9 @@ func buildFTSWholeWordQuery(raw string) string {
 	return buildFTS(raw, true)
 }
 
-func buildFTS(raw string, wholeASCIIWords bool) string {
+// ftsTokens splits a search into the words matched against the index, treating
+// FTS5 syntax characters as separators.
+func ftsTokens(raw string) []string {
 	cleaned := strings.Map(func(r rune) rune {
 		switch r {
 		case '"', '*', ':', '-', '(', ')', '^':
@@ -678,8 +680,11 @@ func buildFTS(raw string, wholeASCIIWords bool) string {
 			return r
 		}
 	}, strings.TrimSpace(raw))
+	return strings.Fields(cleaned)
+}
 
-	tokens := strings.Fields(cleaned)
+func buildFTS(raw string, wholeASCIIWords bool) string {
+	tokens := ftsTokens(raw)
 	if len(tokens) == 0 {
 		return ""
 	}
