@@ -589,3 +589,109 @@ func TestServiceSearchWordTypes(t *testing.T) {
 		t.Error("want count error")
 	}
 }
+
+func TestServiceSearchLengthLimits(t *testing.T) {
+	cases := []struct {
+		name    string
+		query   string
+		wantErr error
+	}{
+		{"200 characters", strings.Repeat("a", 200), nil},
+		{"201 characters", strings.Repeat("a", 201), ErrInvalidInput},
+		{"200 Han characters", strings.Repeat("水", 200), nil},
+		{"201 Han characters", strings.Repeat("水", 201), ErrInvalidInput},
+		{"padding is trimmed first", "   " + strings.Repeat("a", 200) + "   ", nil},
+		{"25 words", strings.Repeat("go ", 25), nil},
+		{"26 words", strings.Repeat("go ", 26), ErrInvalidInput},
+		{"26 hyphen-joined words", strings.Repeat("go-", 26), ErrInvalidInput},
+		{"wildcard keeps its own limit", strings.Repeat("a", 64) + "*", ErrInvalidPattern},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			calls := 0
+			svc := NewService(&mockRepo{
+				searchFn: func(ctx context.Context, q SearchQuery) ([]Entry, error) {
+					calls++
+					return nil, nil
+				},
+			})
+			_, err := svc.Search(context.Background(), SearchQuery{Query: c.query})
+			if !errors.Is(err, c.wantErr) {
+				t.Fatalf("err = %v, want %v", err, c.wantErr)
+			}
+			if c.wantErr != nil && calls != 0 {
+				t.Errorf("repo called %d times for a rejected query", calls)
+			}
+		})
+	}
+}
+
+func TestServiceSearchSkipsLongJyutpingRetry(t *testing.T) {
+	for _, c := range []struct {
+		syllables int
+		wantRetry bool
+	}{{25, true}, {26, false}} {
+		raw := strings.Repeat("nei", c.syllables)
+		var searched []SearchQuery
+		var counted SearchQuery
+		svc := NewService(&mockRepo{
+			searchFn: func(ctx context.Context, q SearchQuery) ([]Entry, error) {
+				searched = append(searched, q)
+				return nil, nil
+			},
+			countFn: func(ctx context.Context, q SearchQuery) (TypeCounts, error) {
+				counted = q
+				return TypeCounts{}, nil
+			},
+		})
+		if _, err := svc.Search(context.Background(), SearchQuery{Query: raw}); err != nil {
+			t.Fatalf("%d syllables: %v", c.syllables, err)
+		}
+		want, calls := raw, 1
+		if c.wantRetry {
+			want, calls = strings.TrimSpace(strings.Repeat("nei ", c.syllables)), 2
+		}
+		if len(searched) != calls {
+			t.Fatalf("%d syllables: %d searches, want %d", c.syllables, len(searched), calls)
+		}
+		if last := searched[len(searched)-1]; last.Query != want || last.JyutpingPrefix != c.wantRetry {
+			t.Errorf("%d syllables: searched %+v", c.syllables, last)
+		}
+		if counted.Query != want || counted.JyutpingPrefix != c.wantRetry {
+			t.Errorf("%d syllables: counted %+v", c.syllables, counted)
+		}
+	}
+}
+
+func TestServiceSearchTotalCoversEntries(t *testing.T) {
+	cases := []struct {
+		name     string
+		wordType string
+		count    int
+		want     int
+	}{
+		{"count below entries", "", 0, 2},
+		{"count equal to entries", "", 2, 2},
+		{"count above entries", "", 7, 7},
+		{"type filter uses the type count", "noun", 7, 1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			svc := NewService(&mockRepo{
+				searchFn: func(ctx context.Context, q SearchQuery) ([]Entry, error) {
+					return []Entry{{ID: "a"}, {ID: "b"}}, nil
+				},
+				countFn: func(ctx context.Context, q SearchQuery) (TypeCounts, error) {
+					return TypeCounts{Total: c.count, ByType: map[string]int{"noun": 1}}, nil
+				},
+			})
+			res, err := svc.Search(context.Background(), SearchQuery{Query: "water", WordType: c.wordType})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if res.Total != c.want {
+				t.Errorf("total = %d, want %d", res.Total, c.want)
+			}
+		})
+	}
+}

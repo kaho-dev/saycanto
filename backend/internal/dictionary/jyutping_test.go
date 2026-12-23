@@ -1,7 +1,9 @@
 package dictionary
 
 import (
+	"math/rand"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -25,6 +27,9 @@ func TestSegmentJyutping(t *testing.T) {
 		// These split mechanically, but classifyJyutping rejects them as ambiguous.
 		{"bean", []string{"be", "an"}},
 		{"doze", []string{"do", "ze"}},
+		{"", nil},
+		{"MGOI", nil},
+		{"m水goi", nil},
 	}
 	for _, c := range cases {
 		got := segmentJyutping(c.in)
@@ -68,5 +73,72 @@ func TestClassifyJyutping(t *testing.T) {
 			t.Errorf("classifyJyutping(%q) = (%q, %v, %v), want (%q, %v, %v)",
 				c.in, norm, prefix, ok, c.wantNorm, c.wantPrefix, c.wantOK)
 		}
+	}
+}
+
+// exhaustiveSegmentJyutping is the reference behaviour: it tries every split,
+// longest syllable first, and keeps the first one with the fewest syllables.
+func exhaustiveSegmentJyutping(s string) []string {
+	var best, cur []string
+	var backtrack func(pos int)
+	backtrack = func(pos int) {
+		if pos == len(s) {
+			if best == nil || len(cur) < len(best) {
+				best = append([]string(nil), cur...)
+			}
+			return
+		}
+		for end := len(s); end > pos; end-- {
+			if jyutpingSyllableRe.MatchString(s[pos:end]) {
+				cur = append(cur, s[pos:end])
+				backtrack(end)
+				cur = cur[:len(cur)-1]
+			}
+		}
+	}
+	backtrack(0)
+	return best
+}
+
+func TestSegmentJyutpingMatchesExhaustive(t *testing.T) {
+	check := func(in string) {
+		if got, want := segmentJyutping(in), exhaustiveSegmentJyutping(in); !reflect.DeepEqual(got, want) {
+			t.Fatalf("segmentJyutping(%q) = %v, want %v", in, got, want)
+		}
+	}
+
+	const alphabet = "aeoungm1"
+	var all func(prefix string)
+	all = func(prefix string) {
+		check(prefix)
+		if len(prefix) < 5 {
+			for _, r := range alphabet {
+				all(prefix + string(r))
+			}
+		}
+	}
+	all("")
+
+	rng := rand.New(rand.NewSource(1))
+	pick := func(list []string) string { return list[rng.Intn(len(list))] }
+	for i := 0; i < 1000; i++ {
+		var b strings.Builder
+		for n := 2 + rng.Intn(3); n > 0; n-- {
+			if rng.Intn(4) > 0 {
+				b.WriteString(pick(jyutpingInitials))
+			}
+			b.WriteString(pick(jyutpingFinals))
+			if rng.Intn(2) == 0 {
+				b.WriteString(pick([]string{"1", "2", "3", "4", "5", "6"}))
+			}
+		}
+		check(b.String())
+	}
+}
+
+func TestSegmentJyutpingLongInput(t *testing.T) {
+	in := strings.Repeat("m", 200)
+	if got := strings.Join(segmentJyutping(in), ""); got != in {
+		t.Errorf("split does not rejoin to the input: got %d bytes, want %d", len(got), len(in))
 	}
 }
