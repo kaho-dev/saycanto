@@ -7,10 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // senseRankPenalty is the Zipf-point cost per position the matching meaning sits down an entry's list.
@@ -708,8 +708,10 @@ func buildFTS(raw string, wholeASCIIWords bool) string {
 	terms := make([]string, 0, len(tokens))
 	copies := make(map[string]int, len(tokens))
 	for i, t := range tokens {
-		if copies[keys[i]]++; copies[keys[i]] > maxWordRepeats {
-			continue
+		if keys[i] != "" { // punctuation alone is not a word
+			if copies[keys[i]]++; copies[keys[i]] > maxWordRepeats {
+				continue
+			}
 		}
 		if wholeASCIIWords && isASCII(t) || short > maxShortPrefixWords && endsShort(keys[i]) {
 			terms = append(terms, fmt.Sprintf(`"%s"`, t))
@@ -720,26 +722,12 @@ func buildFTS(raw string, wholeASCIIWords bool) string {
 	return strings.Join(terms, " ")
 }
 
-var (
-	combiningMarkRe = regexp.MustCompile(`\p{M}+`)
-	wordBreakRe     = regexp.MustCompile(`[^\p{L}\p{N}]+`)
-	otherLetterRe   = regexp.MustCompile(`[^\x00-\x7F\p{Han}]+`)
-)
-
-// indexKey approximates how the index reads a token: lowercase, without combining
-// marks, split at punctuation. Other non-ASCII, non-Han letters become "?", so
-// accented spellings of a word share a key.
-func indexKey(token string) string {
-	key := combiningMarkRe.ReplaceAllString(strings.ToLower(token), "")
-	key = strings.TrimSpace(wordBreakRe.ReplaceAllString(key, " "))
-	return otherLetterRe.ReplaceAllString(key, "?")
-}
-
-// endsShort reports whether the last word of an index key has at most one known
-// character. A Han character is several bytes long, so it never counts.
+// endsShort reports whether the last word of an index key is a single character
+// of a script other than Han.
 func endsShort(key string) bool {
 	last := key[strings.LastIndexByte(key, ' ')+1:]
-	return len(strings.ReplaceAll(last, "?", "")) <= 1
+	r, size := utf8.DecodeRuneInString(last)
+	return size > 0 && size == len(last) && !unicode.Is(unicode.Han, r)
 }
 
 // isHanOnly reports whether s is a non-empty run of Han ideographs. Only such

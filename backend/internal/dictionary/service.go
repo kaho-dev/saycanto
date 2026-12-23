@@ -32,8 +32,8 @@ func NewService(repo Repository) Service {
 }
 
 // Search normalizes the query, enforces limits, and delegates to the repository.
-// Search text holding a NUL character, and ordinary (non-wildcard) search text over maxSearchChars characters or
-// maxSearchWords words is rejected with ErrInvalidInput.
+// Search text holding a NUL character, and ordinary (non-wildcard) search text over
+// maxSearchChars characters or maxSearchWords words, is rejected with ErrInvalidInput.
 func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, error) {
 	if strings.ContainsRune(q.Query, 0) {
 		return SearchResult{}, fmt.Errorf("%w: search text cannot contain a NUL character", ErrInvalidInput)
