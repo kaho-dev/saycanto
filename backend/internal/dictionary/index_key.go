@@ -30,7 +30,9 @@ var removedMarks = &unicode.RangeTable{R16: []unicode.Range16{
 
 // splitRanges holds, in order, the code points the index splits words at. It is
 // our own list because Go's Unicode tables are newer than the index's and change
-// between Go versions.
+// between Go versions. The list is the code points r where the index reads
+// "q" + r + "q" as two words; TestIndexKeyAgreesWithTokenizer checks every code
+// point against it.
 var splitRanges = [...][2]rune{
 	{0x1, 0x2F}, {0x3A, 0x40}, {0x5B, 0x60}, {0x7B, 0xA9}, {0xAB, 0xB1}, {0xB4, 0xB4},
 	{0xB6, 0xB8}, {0xBB, 0xBB}, {0xBF, 0xBF}, {0xD7, 0xD7}, {0xF7, 0xF7}, {0x2C2, 0x2C5},
