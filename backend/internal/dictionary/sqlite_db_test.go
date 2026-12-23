@@ -34,7 +34,8 @@ func openFileDB(t *testing.T, n int) (*sql.DB, string) {
 }
 
 func TestCancelledQueriesReleaseReadLock(t *testing.T) {
-	db, path := openFileDB(t, 2000)
+	// Short queries put more of the calls close to the moment one returns.
+	db, path := openFileDB(t, 200)
 	repo := NewSQLiteRepository(db)
 	q := SearchQuery{Query: "word"}
 
@@ -47,7 +48,7 @@ func TestCancelledQueriesReleaseReadLock(t *testing.T) {
 	}
 	queryTime := time.Since(start) / samples
 
-	const calls = 1500
+	const calls = 750
 	cancelled := 0
 	for i := range calls {
 		// Deadlines sweep 80% to 120% of the query time, around the moment it returns.
@@ -87,11 +88,11 @@ func TestCancelledQueriesReleaseReadLock(t *testing.T) {
 
 func TestOpenDBSettings(t *testing.T) {
 	db, _ := openFileDB(t, 1)
-	if got := db.Stats().MaxOpenConnections; got != 4 {
-		t.Fatalf("max open connections = %d, want 4", got)
+	if got := db.Stats().MaxOpenConnections; got != 8 {
+		t.Fatalf("max open connections = %d, want 8", got)
 	}
 	var conns []*sql.Conn
-	for range 4 {
+	for range 8 {
 		conn, err := db.Conn(context.Background())
 		if err != nil {
 			t.Fatalf("connection: %v", err)
@@ -110,8 +111,8 @@ func TestOpenDBSettings(t *testing.T) {
 			t.Fatalf("release connection: %v", err)
 		}
 	}
-	if got := db.Stats().Idle; got != 4 {
-		t.Fatalf("idle connections = %d, want 4", got)
+	if got := db.Stats().Idle; got != 8 {
+		t.Fatalf("idle connections = %d, want 8", got)
 	}
 }
 

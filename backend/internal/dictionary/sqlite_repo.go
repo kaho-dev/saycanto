@@ -374,15 +374,51 @@ func (r *SQLiteRepository) SearchWildcard(ctx context.Context, q SearchQuery) ([
 			cmp.Compare(a.id, b.id),
 		)
 	})
-	var entries []Entry
-	for _, hit := range hits[:min(len(hits), q.Limit)] {
-		entry, err := r.GetByID(ctx, hit.id)
-		if err != nil {
-			return nil, TypeCounts{}, fmt.Errorf("loading wildcard match %s: %w", hit.id, err)
-		}
-		entries = append(entries, *entry)
+	entries, err := r.loadHits(ctx, hits[:min(len(hits), q.Limit)])
+	if err != nil {
+		return nil, TypeCounts{}, err
 	}
 	return entries, counts, nil
+}
+
+// loadHits loads the hits in full with one query, in the order given. One query per
+// hit would wait for a pool connection each time, while holding a wildcard slot.
+func (r *SQLiteRepository) loadHits(ctx context.Context, hits []wildcardHit) ([]Entry, error) {
+	if len(hits) == 0 {
+		return nil, nil
+	}
+	ids := make([]any, len(hits))
+	for i, hit := range hits {
+		ids[i] = hit.id
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT id, english_json, jyutping, traditional, simplified,
+		       part_of_speech, register, classifier, notes, examples_json, source, freq, word_types
+		FROM entries
+		WHERE id IN (?`+strings.Repeat(", ?", len(ids)-1)+`)
+	`, ids...)
+	if err != nil {
+		return nil, fmt.Errorf("querying wildcard matches: %w", err)
+	}
+	defer rows.Close()
+
+	found, err := scanEntries(rows)
+	if err != nil {
+		return nil, fmt.Errorf("reading wildcard matches: %w", err)
+	}
+	byID := make(map[string]Entry, len(found))
+	for _, e := range found {
+		byID[e.ID] = e
+	}
+	entries := make([]Entry, len(hits))
+	for i, hit := range hits {
+		entry, ok := byID[hit.id]
+		if !ok {
+			return nil, fmt.Errorf("loading wildcard match %s: %w", hit.id, ErrNotFound)
+		}
+		entries[i] = entry
+	}
+	return entries, nil
 }
 
 // searchContained returns entries whose traditional or simplified headword contains
