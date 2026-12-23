@@ -634,9 +634,16 @@ func TestServiceSearchSkipsLongJyutpingRetry(t *testing.T) {
 		raw := strings.Repeat("nei", c.syllables)
 		var searched []SearchQuery
 		var counted SearchQuery
+		want, calls := raw, 1
+		if c.wantRetry {
+			want, calls = strings.TrimSpace(strings.Repeat("nei ", c.syllables)), 2
+		}
 		svc := NewService(&mockRepo{
 			searchFn: func(ctx context.Context, q SearchQuery) ([]Entry, error) {
 				searched = append(searched, q)
+				if len(searched) == calls { // an empty result is not counted
+					return []Entry{{ID: "nei5"}}, nil
+				}
 				return nil, nil
 			},
 			countFn: func(ctx context.Context, q SearchQuery) (TypeCounts, error) {
@@ -646,10 +653,6 @@ func TestServiceSearchSkipsLongJyutpingRetry(t *testing.T) {
 		})
 		if _, err := svc.Search(context.Background(), SearchQuery{Query: raw}); err != nil {
 			t.Fatalf("%d syllables: %v", c.syllables, err)
-		}
-		want, calls := raw, 1
-		if c.wantRetry {
-			want, calls = strings.TrimSpace(strings.Repeat("nei ", c.syllables)), 2
 		}
 		if len(searched) != calls {
 			t.Fatalf("%d syllables: %d searches, want %d", c.syllables, len(searched), calls)
