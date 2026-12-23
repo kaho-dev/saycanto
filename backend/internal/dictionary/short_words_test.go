@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
@@ -22,6 +23,7 @@ func TestBuildFTSShortWords(t *testing.T) {
 		{"accented single letters count", "á é ö b\u0301 c d", false, `"á" "é" "ö" "b́" "c" "d"`},
 		{"accented two-letter words are not short", "tö tè a b c d e", false, `"tö"* "tè"* "a"* "b"* "c"* "d"* "e"*`},
 		{"single letters of other scripts count", "б в г д ж з", false, `"б" "в" "г" "д" "ж" "з"`},
+		{"newer Han words stay prefixes", "\U0002ebf0 \U00031350 \U000323b0 a b c d e", false, "\"\U0002ebf0\"* \"\U00031350\"* \"\U000323b0\"* \"a\"* \"b\"* \"c\"* \"d\"* \"e\"*"},
 		{"punctuation alone does not count", "gau p o w e r . , &", false, `"gau"* "p"* "o"* "w"* "e"* "r"* "."* ","* "&"*`},
 		{"punctuation alone is never dropped", ". . . . water", false, `"."* "."* "."* "."* "water"*`},
 		{"Han words stay prefixes", "我 你 佢 水 火 山 a b c d e f", false, `"我"* "你"* "佢"* "水"* "火"* "山"* "a" "b" "c" "d" "e" "f"`},
@@ -72,75 +74,42 @@ func TestIndexKey(t *testing.T) {
 	}
 }
 
-// Tokens that share a key must be read as the same words by the index.
-func TestIndexKeyAgreesWithTokenizer(t *testing.T) {
-	db := setupEmptyDB(t)
-	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`CREATE VIRTUAL TABLE probe_terms USING fts5vocab(entries_fts, instance)`); err != nil {
-		t.Fatalf("create vocabulary: %v", err)
+func TestEndsShortSkipsHan(t *testing.T) {
+	for r := rune(1); r <= unicode.MaxRune; r++ {
+		if unicode.Is(unicode.Han, r) && endsShort(indexKey(string(r))) {
+			t.Fatalf("%U counts as short", r)
+		}
 	}
+}
+
+// For every code point, a key has as many words as the index reads, and tokens
+// that share a key are read as the same words.
+func TestIndexKeyAgreesWithTokenizer(t *testing.T) {
 	var tokens []string
 	for r := rune(1); r <= unicode.MaxRune; r++ {
-		// Every symbol, mark and separator and every low or Latin letter; other letters are sampled.
-		if utf8.ValidRune(r) && (r < 0x3100 || r%97 == 0 ||
-			unicode.In(r, unicode.Latin, unicode.P, unicode.S, unicode.Z, unicode.M, unicode.Cc, unicode.Cf)) {
+		if utf8.ValidRune(r) {
 			tokens = append(tokens, string(r), "q"+string(r)+"q")
 		}
 	}
 	for mark := rune(0x300); mark < 0x370; mark++ {
-		for _, base := range []string{"a", "E", "\u00f6", "\u0438", "\u03b1", "1", "水"} {
+		for _, base := range []string{"a", "E", "\u00f6", "\u0438", "\u03b1", "1", "水", "q."} {
 			tokens = append(tokens, base+string(mark), base+string(mark)+"q")
 		}
 	}
 
-	tx, err := db.Begin()
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	insert, err := tx.Prepare(`INSERT INTO entries_fts (rowid, english_text) VALUES (?, ?)`)
-	if err != nil {
-		t.Fatalf("prepare: %v", err)
-	}
-	for i, token := range tokens {
-		if _, err := insert.Exec(i, token); err != nil {
-			t.Fatalf("insert %q: %v", token, err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
-
-	rows, err := db.Query(`SELECT doc, term FROM probe_terms ORDER BY doc, offset`)
-	if err != nil {
-		t.Fatalf("query vocabulary: %v", err)
-	}
-	defer rows.Close()
-	words := make([]string, len(tokens))
-	for rows.Next() {
-		var doc int
-		var term string
-		if err := rows.Scan(&doc, &term); err != nil {
-			t.Fatalf("scan: %v", err)
-		}
-		words[doc] = strings.TrimSpace(words[doc] + " " + term)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("read vocabulary: %v", err)
-	}
-
-	first := map[string]int{}
+	first := map[string]string{} // key to the words of the first token with it
 	failures := 0
-	for i, token := range tokens {
-		key := indexKey(token)
-		j, seen := first[key]
+	for i, words := range indexWords(t, tokens) {
+		key := indexKey(tokens[i])
+		want, seen := first[key]
 		if !seen {
-			first[key] = i
+			first[key] = words
 		}
 		switch {
-		case key == "" && words[i] != "":
-			t.Errorf("%+q has no key but the index reads %+q", token, words[i])
-		case seen && words[i] != words[j]:
-			t.Errorf("%+q and %+q share key %+q; the index reads %+q and %+q", token, tokens[j], key, words[i], words[j])
+		case len(strings.Fields(key)) != len(strings.Fields(words)):
+			t.Errorf("%+q has key %+q but the index reads %+q", tokens[i], key, words)
+		case seen && words != want:
+			t.Errorf("%+q: key %+q is shared by words %+q and %+q", tokens[i], key, want, words)
 		default:
 			continue
 		}
@@ -148,6 +117,53 @@ func TestIndexKeyAgreesWithTokenizer(t *testing.T) {
 			t.FailNow()
 		}
 	}
+}
+
+// indexWords returns, for each token, the words the production index reads in it.
+// Many tokens go into one row, each followed by a marker word.
+func indexWords(t *testing.T, tokens []string) []string {
+	t.Helper()
+	const marker, perRow = "zz", 1000
+	db := setupEmptyDB(t)
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`CREATE VIRTUAL TABLE probe_terms USING fts5vocab(entries_fts, instance)`); err != nil {
+		t.Fatalf("create vocabulary: %v", err)
+	}
+	for row := range slices.Chunk(tokens, perRow) {
+		text := strings.Join(row, " "+marker+" ") + " " + marker
+		if _, err := db.Exec(`INSERT INTO entries_fts (english_text) VALUES (?)`, text); err != nil {
+			t.Fatalf("insert: %v", err)
+		}
+	}
+
+	rows, err := db.Query(`SELECT group_concat(term, ' ' ORDER BY "offset") FROM probe_terms GROUP BY doc ORDER BY doc`)
+	if err != nil {
+		t.Fatalf("query vocabulary: %v", err)
+	}
+	defer rows.Close()
+	words := make([]string, 0, len(tokens))
+	var current []string
+	for rows.Next() {
+		var terms string
+		if err := rows.Scan(&terms); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		for _, term := range strings.Fields(terms) {
+			if term != marker {
+				current = append(current, term)
+				continue
+			}
+			words = append(words, strings.Join(current, " "))
+			current = current[:0]
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read vocabulary: %v", err)
+	}
+	if len(words) != len(tokens) {
+		t.Fatalf("read %d tokens, want %d", len(words), len(tokens))
+	}
+	return words
 }
 
 func TestSearchRepeatedWordsKeepMatches(t *testing.T) {

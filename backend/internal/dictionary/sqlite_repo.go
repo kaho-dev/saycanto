@@ -727,7 +727,7 @@ func buildFTS(raw string, wholeASCIIWords bool) string {
 func endsShort(key string) bool {
 	last := key[strings.LastIndexByte(key, ' ')+1:]
 	r, size := utf8.DecodeRuneInString(last)
-	return size > 0 && size == len(last) && !unicode.Is(unicode.Han, r)
+	return size > 0 && size == len(last) && !isIdeograph(r)
 }
 
 // isHanOnly reports whether s is a non-empty run of Han ideographs. Only such
