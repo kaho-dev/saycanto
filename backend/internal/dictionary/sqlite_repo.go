@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // senseRankPenalty is the Zipf-point cost per position the matching meaning sits down an entry's list.
@@ -224,7 +225,9 @@ func (r *SQLiteRepository) Search(ctx context.Context, q SearchQuery) ([]Entry, 
 	args = append(args, exactArgs...)
 
 	wholeSQL := "0"
-	if words := queryWords(q.Query); len(words) > 0 {
+	words := queryWords(q.Query)
+	slices.Sort(words) // each word needs testing only once
+	if words = slices.Compact(words); len(words) > 0 {
 		conds := make([]string, len(words))
 		for i, w := range words {
 			conds[i] = `(instr(e.gloss_words, ?) > 0 OR instr(' ' || lower(e.jyutping) || ' ', ?) > 0)`
@@ -683,19 +686,48 @@ func ftsTokens(raw string) []string {
 	return strings.Fields(cleaned)
 }
 
+// Limits on the words of one search. Words are compared by indexKey.
+const (
+	maxShortPrefixWords = 5 // short words match whole when there are more than this
+	maxWordRepeats      = 3 // further copies of a word are left out
+)
+
 func buildFTS(raw string, wholeASCIIWords bool) string {
 	tokens := ftsTokens(raw)
 	if len(tokens) == 0 {
 		return ""
 	}
+	keys := make([]string, len(tokens))
+	short := 0
 	for i, t := range tokens {
-		if wholeASCIIWords && isASCII(t) {
-			tokens[i] = fmt.Sprintf(`"%s"`, t)
-		} else {
-			tokens[i] = fmt.Sprintf(`"%s"*`, t)
+		keys[i] = indexKey(t)
+		if endsShort(keys[i]) {
+			short++
 		}
 	}
-	return strings.Join(tokens, " ")
+	terms := make([]string, 0, len(tokens))
+	copies := make(map[string]int, len(tokens))
+	for i, t := range tokens {
+		if keys[i] != "" { // punctuation alone is not a word
+			if copies[keys[i]]++; copies[keys[i]] > maxWordRepeats {
+				continue
+			}
+		}
+		if wholeASCIIWords && isASCII(t) || short > maxShortPrefixWords && endsShort(keys[i]) {
+			terms = append(terms, fmt.Sprintf(`"%s"`, t))
+		} else {
+			terms = append(terms, fmt.Sprintf(`"%s"*`, t))
+		}
+	}
+	return strings.Join(terms, " ")
+}
+
+// endsShort reports whether the last word of an index key is a single character
+// of a script other than Han.
+func endsShort(key string) bool {
+	last := key[strings.LastIndexByte(key, ' ')+1:]
+	r, size := utf8.DecodeRuneInString(last)
+	return size > 0 && size == len(last) && !isIdeograph(r)
 }
 
 // isHanOnly reports whether s is a non-empty run of Han ideographs. Only such

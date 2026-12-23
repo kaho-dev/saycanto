@@ -118,6 +118,18 @@ func TestControllerSearch(t *testing.T) {
 		}
 	})
 
+	t.Run("returns 400 for search text holding a NUL character", func(t *testing.T) {
+		r := chi.NewRouter()
+		NewController(NewService(&mockRepo{})).RegisterRoutes(r)
+
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?q=wa%00ter", nil))
+
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d", rec.Code)
+		}
+	})
+
 	t.Run("returns 400 on ErrInvalidPattern", func(t *testing.T) {
 		r := chi.NewRouter()
 		NewController(&mockService{

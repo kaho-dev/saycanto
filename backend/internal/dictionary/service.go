@@ -32,9 +32,12 @@ func NewService(repo Repository) Service {
 }
 
 // Search normalizes the query, enforces limits, and delegates to the repository.
-// Ordinary (non-wildcard) search text over maxSearchChars characters or
-// maxSearchWords words is rejected with ErrInvalidInput.
+// Search text holding a NUL character, and ordinary (non-wildcard) search text over
+// maxSearchChars characters or maxSearchWords words, is rejected with ErrInvalidInput.
 func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, error) {
+	if strings.ContainsRune(q.Query, 0) {
+		return SearchResult{}, fmt.Errorf("%w: search text cannot contain a NUL character", ErrInvalidInput)
+	}
 	trimmed := strings.TrimSpace(q.Query)
 	if trimmed == "" {
 		return SearchResult{Query: "", Total: 0, Entries: []Entry{}, TypeCounts: map[string]int{}}, nil
@@ -93,7 +96,10 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 	if err != nil {
 		return SearchResult{}, err
 	}
-	if len(entries) == 0 && isJyutping {
+	// Without a type filter, a Jyutping form that differs only in case and spacing
+	// is the same search again. With one, the retry switches to prefixes.
+	sameAsTyped := strings.EqualFold(normalized, strings.Join(strings.Fields(trimmed), " "))
+	if len(entries) == 0 && isJyutping && (wordType != "" || !sameAsTyped) {
 		effectiveQuery = normalized
 		entries, err = s.repo.Search(ctx, SearchQuery{
 			Query:          normalized,
@@ -106,6 +112,12 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 		if err != nil {
 			return SearchResult{}, err
 		}
+	}
+
+	// The search matches at least what CountTypes counts, apart from the type
+	// filter, so without one there is nothing to count.
+	if len(entries) == 0 && wordType == "" {
+		return buildSearchResult(trimmed, wordType, nil, TypeCounts{}), nil
 	}
 
 	counts, err := s.repo.CountTypes(ctx, SearchQuery{
