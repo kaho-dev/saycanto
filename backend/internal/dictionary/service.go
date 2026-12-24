@@ -124,7 +124,8 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 	retry := len(entries) == 0 && isJyutping && (wordType != "" || !sameAsTyped)
 	// Spaced words that had to be split further are counted as typed, unless retried.
 	partsSplit := isJyutping && !sameAsTyped && len(strings.Fields(trimmed)) > 1
-	countPrefix := jyutpingPrefix && !partsSplit
+	// With a type filter the first search matches whole words, so the count does too.
+	countPrefix := jyutpingPrefix && !partsSplit && wordType == ""
 	if retry && partsSplit && (register != "" || wordType != "" || q.Common) {
 		// Words the dictionary has, only not under these filters, are not Jyutping.
 		// They are matched as prefixes, like the unfiltered search for them.

@@ -706,3 +706,43 @@ func TestServiceSearchTotalCoversEntries(t *testing.T) {
 		})
 	}
 }
+
+func TestServiceSearchTypeCountsLikeList(t *testing.T) {
+	for _, c := range []struct {
+		name, query, wordType string
+		firstEmpty            bool
+		wantQuery             string
+		wantPrefix            bool
+	}{
+		{"first search with a type", "so so", "noun", false, "so so", false},
+		{"first search without a type", "so so", "", false, "so so", true},
+		{"retry with a type", "nei hou", "noun", true, "nei hou", true},
+		{"compact retry with a type", "mgoi", "noun", true, "m goi", true},
+		{"toned with a type", "nei5 hou2", "noun", false, "nei5 hou2", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var counted SearchQuery
+			searches := 0
+			svc := NewService(&mockRepo{
+				searchFn: func(context.Context, SearchQuery) ([]Entry, error) {
+					if searches++; searches == 1 && c.firstEmpty {
+						return nil, nil
+					}
+					return []Entry{{ID: "x"}}, nil
+				},
+				countFn: func(_ context.Context, q SearchQuery) (TypeCounts, error) {
+					counted = q
+					return TypeCounts{Total: 1}, nil
+				},
+			})
+			q := SearchQuery{Query: c.query, WordType: c.wordType, Register: "spoken", Common: true}
+			if _, err := svc.Search(context.Background(), q); err != nil {
+				t.Fatal(err)
+			}
+			want := SearchQuery{Query: c.wantQuery, Register: "spoken", Common: true, JyutpingPrefix: c.wantPrefix}
+			if counted != want {
+				t.Errorf("counted %+v, want %+v", counted, want)
+			}
+		})
+	}
+}

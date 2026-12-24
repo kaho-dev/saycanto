@@ -113,7 +113,8 @@ type SearchResult struct {
 	Total   int     `json:"total"`
 	Entries []Entry `json:"entries"`
 	// TypeCounts counts the matches per word type, ignoring the word-type filter, so the
-	// filter can show every option. Untyped counts matches with no known word type.
+	// filter can show every option, but with one set they use the filtered list's matching.
+	// Untyped counts matches with no known word type.
 	TypeCounts map[string]int `json:"typeCounts"`
 	Untyped    int            `json:"untyped"`
 	// BaseForm is the word also searched for when the query is a plural, -ing or -ed
