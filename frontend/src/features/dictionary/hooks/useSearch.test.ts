@@ -177,10 +177,16 @@ describe("useSearch", () => {
       await wait();
       expect(result.current.settled).toBe(true);
 
-      act(() => result.current.setRegister("formal"));
-      expect(result.current.settled).toBe(false);
-      await wait();
-      expect(result.current.settled).toBe(true);
+      for (const change of [
+        () => result.current.setRegister("formal"),
+        () => result.current.setWordType("noun"),
+        () => result.current.setCommonOnly(true),
+      ]) {
+        act(change);
+        expect(result.current.settled).toBe(false);
+        await wait();
+        expect(result.current.settled).toBe(true);
+      }
 
       type(result, "");
       expect(result.current).toMatchObject({ settled: false, baseForm: "" });
@@ -202,6 +208,39 @@ describe("useSearch", () => {
 
       await act(async () => fail(new Error("Network error")));
       expect(result.current).toMatchObject({ loading: false, settled: false });
+    });
+  });
+
+  describe("going back to an answered search", () => {
+    async function searchThenStart(second: Promise<never>) {
+      vi.spyOn(api, "searchDictionary")
+        .mockResolvedValueOnce({ query: "water", total: 0, entries: [] })
+        .mockReturnValue(second);
+      const { result } = renderHook(() => useSearch(100));
+      for (const query of ["water", "rice"]) {
+        type(result, query);
+        await act(async () => {
+          vi.advanceTimersByTime(100);
+        });
+      }
+      type(result, "water");
+      return result;
+    }
+
+    it("is not settled while the other request was still loading", async () => {
+      const result = await searchThenStart(new Promise(() => {}));
+      expect(result.current).toMatchObject({ loading: true, settled: false });
+    });
+
+    it("is not settled while the other request's error is shown", async () => {
+      const failed = Promise.reject<never>(new Error("Network error"));
+      failed.catch(() => {});
+      const result = await searchThenStart(failed);
+      expect(result.current).toMatchObject({
+        error: "Network error",
+        loading: false,
+        settled: false,
+      });
     });
   });
 

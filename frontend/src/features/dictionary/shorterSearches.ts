@@ -8,25 +8,32 @@ const NOT_ENGLISH = /[^\p{Script=Latin}\P{L}]|\p{Script=Han}|\*|\?[a-z0-9]|[a-z]
 /** Macron and caron, the tone marks of pinyin. */
 const TONE_MARKS = /[\u0304\u030c]/;
 
-/** U+02BC counts as a non-Latin letter, so apostrophes are unified before any check. */
-const normalize = (query: string) => query.toLowerCase().replace(/[\u2018\u2019\u02bc]/g, "'");
+/**
+ * Also reads a backtick and an acute accent as apostrophes. U+02BC counts as a
+ * non-Latin letter, so they are unified before any check.
+ */
+const normalize = (query: string) => query.toLowerCase().replace(/[\u2018\u2019\u02bc`\u00b4]/g, "'");
 
 function isEnglish(text: string): boolean {
   return /[a-z]/.test(text) && !NOT_ENGLISH.test(text) && !TONE_MARKS.test(text.normalize("NFD"));
 }
 
 function splitWords(text: string): string[] {
-  return text.normalize("NFC").match(/[\p{L}\p{M}\p{N}]+(?:'[\p{L}\p{M}\p{N}]+)*/gu) ?? [];
+  // A word starts with a letter or number, so a lone emoji mark is not one.
+  const word = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:'[\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*/gu;
+  return text.normalize("NFC").match(word) ?? [];
 }
 
 const isBlocked = (word: string) => BLOCKED.has(word.split("'")[0]);
+/** As in "u s" from "U.S.": it may end a suggestion but not start one. */
+const isSingleLetter = (word: string) => /^\p{L}\p{M}*$/u.test(word);
 
 /** The distinct runs of `length` words, in text order, without the whole query. */
 function runsOf(words: string[], length: number): string[] {
   const runs = new Set<string>();
   for (let start = 0; start + length <= words.length; start++) {
     const run = words.slice(start, start + length);
-    if (!isBlocked(run[0]) && !isBlocked(run[length - 1])) {
+    if (!isSingleLetter(run[0]) && !isBlocked(run[0]) && !isBlocked(run[length - 1])) {
       runs.add(run.join(" "));
     }
   }

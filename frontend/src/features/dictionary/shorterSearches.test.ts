@@ -20,6 +20,10 @@ describe("shorterSearches", () => {
       "tea tea tea please",
       ["tea tea", "tea please", "tea tea tea", "tea tea please", "tea", "please"],
     ],
+    ["I \u2764\ufe0f my home zzz", ["my home", "home zzz", "my home zzz", "my", "home", "zzz"]],
+    ["\u2708\ufe0f to london zzz", ["london zzz", "london", "zzz"]],
+    ["U.S. embassy", ["embassy"]],
+    ["vitamin c tablets", ["vitamin c", "vitamin", "tablets"]],
   ])("offers shorter searches for %j", (query, expected) => {
     expect(shorterSearches(query)).toEqual(expected);
   });
@@ -34,6 +38,7 @@ describe("shorterSearches", () => {
     "m4 goi1",
     "M4GOI1",
     "wat*",
+    "how much wat*",
     "what?is",
     "nǐ hǎo",
     "привет",
@@ -41,7 +46,7 @@ describe("shorterSearches", () => {
     expect(shorterSearches(query)).toEqual([]);
   });
 
-  it.each(["\u2018", "\u2019", "\u02bc"])("reads %j as an apostrophe", (mark) => {
+  it.each(["\u2018", "\u2019", "\u02bc", "`", "\u00b4"])("reads %j as an apostrophe", (mark) => {
     expect(shorterSearches(`what${mark}s your name`)).toEqual(
       shorterSearches("what's your name")
     );
