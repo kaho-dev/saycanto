@@ -3,6 +3,7 @@ package dictionary
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -17,13 +18,18 @@ func typed(e Entry, types ...string) Entry {
 	return e
 }
 
+func spoken(e Entry) Entry {
+	e.Register = "spoken"
+	return e
+}
+
 // wordFormsService is seeded with copies of existing dictionary entries.
 func wordFormsService(t *testing.T) Service {
 	return NewService(seededRepo(t,
 		fixture("ping4-gwo2", "ping4 gwo2", "蘋果", 5.0, SourceCEDICT, "Apple (American tech company)", "apple"),
 		typed(fixture("faa3-zong1-sat1", "faa3 zong1 sat1", "化妝室", 2.08, SourceCEDICT, "dressing room", "powder room", "(Tw) toilets"), "noun"),
 		typed(fixture("ci3-so2-2", "ci3 so2", "廁所", 4.7, SourceCEDICT, "toilet; lavatory"), "noun"),
-		typed(fixture("ci3-5", "ci3", "廁", 3.22, SourceCCCanto, "rest-room", "toilet", "lavatory", "to mingle with"), "verb"),
+		spoken(typed(fixture("ci3-5", "ci3", "廁", 3.22, SourceCCCanto, "rest-room", "toilet", "lavatory", "to mingle with"), "verb")),
 		fixture("jing1-ji4", "jing1 ji4", "嬰兒", 4.59, SourceCEDICT, "infant", "baby"),
 		fixture("lou5-paang4", "lou5 paang4", "老棚", 0, SourceCCCanto, "associates; friends [colloquial]"),
 		fixture("saam1-pang4-sei3-jau5", "saam1 pang4 sei3 jau5", "三朋四友", 0, SourceCEDICT, "friends; cronies"),
@@ -34,7 +40,8 @@ func wordFormsService(t *testing.T) Service {
 		fixture("siu1-sik1", "siu1 sik1", "消息", 5.25, SourceCEDICT, "(piece of) news; information", "message"),
 		fixture("san1-7", "san1", "新", 6.09, SourceCCCanto, "new", "newly"),
 		fixture("seoi2", "seoi2", "水", 5.3, SourceCustom, "water"),
-		fixture("coeng3-4", "coeng3", "唱", 5.09, SourceCCCanto, "to sing"),
+		fixture("coeng3-4", "coeng3", "唱", 5.09, SourceCCCanto, "to sing", "singing part of a performance"),
+		fixture("gwok3-wong4", "gwok3 wong4", "國王", 4.89, SourceCEDICT, "king"),
 		fixture("do1-ze6", "do1 ze6", "多謝", 5.09, SourceCustom, "thank you", "thanks"),
 		fixture("baau1", "baau1", "包", 5.11, SourceCCCanto, "(food) bun", "to cover"),
 		fixture("siu2-min6-baau1", "siu2 min6 baau1", "小麵包", 1.7, SourceCEDICT, "bread roll", "bun"),
@@ -97,10 +104,35 @@ func TestServiceBaseFormStableAcrossFilters(t *testing.T) {
 	}
 }
 
+// Both queries split into tone-less Jyutping and have a base form with a meaning;
+// only "singing" is also mentioned in one.
 func TestServiceBaseFormKeepsJyutping(t *testing.T) {
-	res := search(t, wordFormsService(t), SearchQuery{Query: "bunsing"})
-	if res.BaseForm != "" || !slices.Equal(ids(res.Entries), []string{"bun6-sing1"}) {
-		t.Errorf("base %q, entries %v", res.BaseForm, ids(res.Entries))
+	svc := wordFormsService(t)
+	for query, want := range map[string]string{"kinging": "", "singing": "sing"} {
+		if _, _, isJyutping := classifyJyutping(query); !isJyutping {
+			t.Fatalf("%q is not read as Jyutping", query)
+		}
+		if res := search(t, svc, SearchQuery{Query: query}); res.BaseForm != want {
+			t.Errorf("%q: base %q, want %q", query, res.BaseForm, want)
+		}
+	}
+}
+
+func TestServiceBaseFormAppliesFilters(t *testing.T) {
+	svc := wordFormsService(t)
+	for _, c := range []struct {
+		q        SearchQuery
+		id, kind string
+	}{
+		{SearchQuery{Register: "spoken"}, "ci3-5", "verb"},
+		{SearchQuery{Common: true}, "ci3-so2-2", "noun"},
+	} {
+		c.q.Query = "toilets"
+		res := search(t, svc, c.q)
+		if !slices.Equal(ids(res.Entries), []string{c.id}) || res.Total != 1 ||
+			!maps.Equal(res.TypeCounts, map[string]int{c.kind: 1}) {
+			t.Errorf("%+v: entries %v, total %d, types %v", c.q, ids(res.Entries), res.Total, res.TypeCounts)
+		}
 	}
 }
 
@@ -144,11 +176,17 @@ func TestBaseForms(t *testing.T) {
 		"singing": "sing singe", "casted": "cast caste", "suited": "suit suite",
 		"being": "", "doing": "", "lying": "", "seeing": "see", "sing": "", "bring": "", "walked": "walk walke",
 		"does": "", "james": "", "ganges": "", "hayes": "",
+		"herring": "", "hives": "", "outing": "", "earring": "", "cried": "", "shilling": "", "changling": "",
+		"yining": "", "baoding": "", "theses": "", "moped": "", "pants": "", "greed": "",
 		"friend's": "", "two apples": "", "蘋果s": "", "mp3s": "", "Apples": "",
 	} {
 		if got := strings.Join(baseForms(key), " "); got != want {
 			t.Errorf("baseForms(%q) = %q, want %q", key, got, want)
 		}
+	}
+	// The three-letter minimum for bases hides this limit from baseForms' results.
+	if formWordRe.MatchString("gas") || !formWordRe.MatchString("beds") {
+		t.Error("typed words need at least four letters")
 	}
 }
 
@@ -158,7 +196,8 @@ func TestSearchBaseFormOrder(t *testing.T) {
 	}
 	repo := seededRepo(t,
 		word("rest", 7, "zorbsy"),
-		word("words", 6, "a zorb ball"),
+		// Curated, so it would lead the base matches if they had no tier of their own.
+		Entry{ID: "words", Frequency: 6, Source: SourceCustom, English: []string{"a zorb ball"}},
 		word("base-buried", 5, "ball", "zorb"),
 		word("base-main", 4.8, "zorb"),
 		word("typed", 1, "zorbs"),

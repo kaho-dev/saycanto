@@ -19,9 +19,15 @@ var (
 	shortStemRe = regexp.MustCompile(`^[^aeiou]*[aeiou][^aeiouwxy]$`)
 )
 
-// notForms are words that only look inflected: stripping the ending would give an
-// unrelated word ("does" is not the plural of "doe", nor "james" of "jam").
-var notForms = map[string]bool{"does": true, "james": true, "ganges": true, "hayes": true}
+// notForms are words that only look inflected, or whose ending cannot be undone by
+// these rules: stripping it would give an unrelated word ("does" is not the plural
+// of "doe", nor "herring" a form of "her"). Some are place names ("yining").
+var notForms = map[string]bool{
+	"does": true, "james": true, "ganges": true, "hayes": true,
+	"herring": true, "hives": true, "outing": true, "earring": true, "cried": true,
+	"shilling": true, "changling": true, "yining": true, "baoding": true, "theses": true,
+	"moped": true, "pants": true, "greed": true,
+}
 
 // baseForms returns the words that key may be the plural, -ing or -ed form of, most
 // likely first. They are guesses: the caller checks which ones the dictionary has.
