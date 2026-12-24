@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import { BackToSearchLink } from "@/features/dictionary/components/BackToSearchLink";
 import { getWordById } from "@/features/dictionary/api/dictionaryApi";
 import { EntryCard } from "@/features/dictionary/components/EntryCard";
 import { useSavedWords } from "@/features/dictionary/hooks/useSavedWords";
@@ -57,12 +57,7 @@ export default function SavedPage() {
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-12">
-      <Link
-        href="/"
-        className="mb-6 inline-block text-sm font-medium text-indigo-600 hover:underline"
-      >
-        ← Back to search
-      </Link>
+      <BackToSearchLink />
       <header className="mb-6 flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
           Saved words

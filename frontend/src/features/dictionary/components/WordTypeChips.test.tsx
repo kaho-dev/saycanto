@@ -6,6 +6,10 @@ import { useSearch } from "../hooks/useSearch";
 import { EntryCard } from "./EntryCard";
 import { WordTypeChips } from "./WordTypeChips";
 
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(window.location.search),
+}));
+
 describe("WordTypeChips", () => {
   it("shows only types with matches, with counts, in display order", () => {
     render(
