@@ -13,6 +13,7 @@ type mockRepo struct {
 	getByIDFn    func(ctx context.Context, id string) (*Entry, error)
 	listFn       func(ctx context.Context, q ListQuery) ([]Entry, int, error)
 	countFn      func(ctx context.Context, q SearchQuery) (TypeCounts, error)
+	meaningsFn   func(words []string) ([]MeaningCount, error)
 	defaultTotal int
 }
 
@@ -23,6 +24,13 @@ func (m *mockRepo) CountTypes(ctx context.Context, q SearchQuery) (TypeCounts, e
 		return m.countFn(ctx, q)
 	}
 	return TypeCounts{Total: m.defaultTotal}, nil
+}
+
+func (m *mockRepo) CountMeanings(_ context.Context, words []string) ([]MeaningCount, error) {
+	if m.meaningsFn != nil {
+		return m.meaningsFn(words)
+	}
+	return make([]MeaningCount, len(words)), nil
 }
 
 func (m *mockRepo) Search(ctx context.Context, q SearchQuery) ([]Entry, error) {

@@ -40,6 +40,9 @@ func (c *Controller) RegisterRoutes(r chi.Router) {
 //
 // Other search text may be at most 200 characters and 25 words (400). Without a
 // type filter, total is never less than the number of entries returned.
+//
+// A plural, -ing or -ed word with few meanings of its own also searches its base
+// word: the response then has "baseForm", and total and typeCounts cover both.
 func (c *Controller) Search(w http.ResponseWriter, r *http.Request) {
 	q := SearchQuery{
 		Query:    r.URL.Query().Get("q"),

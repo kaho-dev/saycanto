@@ -180,6 +180,7 @@ func (r *SQLiteRepository) Search(ctx context.Context, q SearchQuery) ([]Entry, 
 	if ftsExpr == "" {
 		return []Entry{}, nil
 	}
+	ftsExpr = withBaseForm(ftsExpr, q.BaseForm)
 
 	var args []any
 	args = append(args, ftsExpr)
@@ -204,7 +205,8 @@ func (r *SQLiteRepository) Search(ctx context.Context, q SearchQuery) ([]Entry, 
 	}
 	// Ranking tiers:
 	//   0 exact: the query equals one meaning (gloss key), the whole Jyutping, or the headword;
-	//   1 reading: tone-less Jyutping (q.Reading) is the whole Jyutping apart from its tones;
+	//   1 reading: tone-less Jyutping (q.Reading) is the whole Jyutping apart from its tones,
+	//     or base form: q.BaseForm equals one meaning (the two are never both set);
 	//   2 whole words: every query word appears as a whole word in the glosses or Jyutping;
 	//   3 the rest (prefix matches such as "butt" for "but").
 	// Within a tier: hand-curated entries first. Among exact and reading matches, how common the word is decides,
@@ -233,6 +235,14 @@ func (r *SQLiteRepository) Search(ctx context.Context, q SearchQuery) ([]Entry, 
 		readingArgs = []any{strings.ReplaceAll(q.Reading, " ", "[1-6] ") + "[1-6]"}
 		args = append(args, readingArgs...)
 	}
+	// The sense position in the second tier is that of the word matched there.
+	secondKey := key
+	if q.BaseForm != "" {
+		readingSQL = `instr(e.gloss_keys, '|' || ? || '|') > 0`
+		readingArgs = []any{q.BaseForm}
+		args = append(args, readingArgs...)
+		secondKey = q.BaseForm
+	}
 
 	wholeSQL := "0"
 	words := queryWords(q.Query)
@@ -246,20 +256,27 @@ func (r *SQLiteRepository) Search(ctx context.Context, q SearchQuery) ([]Entry, 
 		}
 		wholeSQL = "(" + strings.Join(conds, " AND ") + ")"
 	}
+	if q.BaseForm != "" {
+		wholeSQL = `(` + wholeSQL + ` OR instr(e.gloss_words, ?) > 0 OR instr(' ' || lower(e.jyutping) || ' ', ?) > 0)`
+		padded := " " + q.BaseForm + " "
+		args = append(args, padded, padded)
+	}
 
 	querySQL += `
 		ORDER BY
 			CASE WHEN ` + exactSQL + ` THEN 0 WHEN ` + readingSQL + ` THEN 1 WHEN ` + wholeSQL + ` THEN 2 ELSE 3 END,
 			CASE WHEN e.source = 'custom' THEN 0 ELSE 1 END,
-			CASE WHEN ` + exactSQL + ` OR ` + readingSQL + ` THEN -(e.freq - ` + senseRankPenalty + ` * ` + senseIndexSQL + `) ELSE 0 END,
+			CASE WHEN ` + exactSQL + ` THEN -(e.freq - ` + senseRankPenalty + ` * ` + senseIndexSQL + `)
+				WHEN ` + readingSQL + ` THEN -(e.freq - ` + senseRankPenalty + ` * ` + senseIndexSQL + `) ELSE 0 END,
 			bm25(entries_fts, 0.0, 10.0, 5.0, 2.0, 2.0),
 			e.freq DESC,
 			CASE WHEN e.register = 'spoken' THEN 0 WHEN e.register = 'both' THEN 1 ELSE 2 END
 		LIMIT ?
 	`
 	args = append(args, exactArgs...)
-	args = append(args, readingArgs...)
 	args = append(args, key, key, key)
+	args = append(args, readingArgs...)
+	args = append(args, secondKey, secondKey, secondKey)
 	args = append(args, q.Limit)
 
 	rows, err := r.db.QueryContext(ctx, querySQL, args...)
@@ -637,6 +654,7 @@ func (r *SQLiteRepository) CountTypes(ctx context.Context, q SearchQuery) (TypeC
 		if ftsExpr == "" {
 			return counts, nil
 		}
+		ftsExpr = withBaseForm(ftsExpr, q.BaseForm)
 		querySQL = `SELECT ` + strings.Join(cols, ", ") + `
 			FROM entries_fts f JOIN entries e ON e.id = f.id
 			WHERE entries_fts MATCH ?`
@@ -665,6 +683,39 @@ func (r *SQLiteRepository) CountTypes(ctx context.Context, q SearchQuery) (TypeC
 	counts.Untyped = values[len(WordTypes)]
 	counts.Total = values[len(WordTypes)+1]
 	return counts, nil
+}
+
+// CountMeanings counts in one query the entries that have each word as a whole meaning
+// and anywhere in their meanings.
+func (r *SQLiteRepository) CountMeanings(ctx context.Context, words []string) ([]MeaningCount, error) {
+	counts := make([]MeaningCount, len(words))
+	if len(words) == 0 {
+		return counts, nil
+	}
+	var cols, terms []string
+	var args, dest []any
+	for i, w := range words {
+		cols = append(cols, `COALESCE(SUM(instr(e.gloss_keys, ?) > 0), 0)`, `COALESCE(SUM(instr(e.gloss_words, ?) > 0), 0)`)
+		args = append(args, "|"+w+"|", " "+w+" ")
+		dest = append(dest, &counts[i].Exact, &counts[i].Mentions)
+		terms = append(terms, `"`+strings.ReplaceAll(w, `"`, `""`)+`"`)
+	}
+	args = append(args, "english_text : ("+strings.Join(terms, " OR ")+")")
+	querySQL := `SELECT ` + strings.Join(cols, ", ") + `
+		FROM entries_fts f JOIN entries e ON e.id = f.id
+		WHERE entries_fts MATCH ?`
+	if err := r.db.QueryRowContext(ctx, querySQL, args...).Scan(dest...); err != nil {
+		return nil, fmt.Errorf("counting meanings: %w", err)
+	}
+	return counts, nil
+}
+
+// withBaseForm also matches base, as a whole word so that "man" cannot find "man4".
+func withBaseForm(ftsExpr, base string) string {
+	if base == "" {
+		return ftsExpr
+	}
+	return "(" + ftsExpr + `) OR "` + base + `"`
 }
 
 // normalizeForExactMatch lowercases and collapses whitespace so "  Thank   You " equals "thank you".

@@ -82,6 +82,21 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 		normalized, jyutpingPrefix, isJyutping = trimmed, false, false
 	}
 
+	base, err := s.baseForm(ctx, exactKey(trimmed), isJyutping)
+	if err != nil {
+		return SearchResult{}, err
+	}
+	if base != "" {
+		return s.searchForms(ctx, SearchQuery{
+			Query:    trimmed,
+			Register: register,
+			WordType: wordType,
+			Limit:    limit,
+			Common:   q.Common,
+			BaseForm: base,
+		})
+	}
+
 	// Jyutping with no tone at all also ranks words read exactly that way.
 	reading := ""
 	if isJyutping && !hasToneDigit(normalized) {
@@ -152,6 +167,44 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 	}
 
 	return buildSearchResult(trimmed, wordType, entries, counts), nil
+}
+
+// baseForm picks the base word to search along with key, or "". It looks at the whole
+// dictionary, so filters and limit do not change the choice.
+func (s *serviceImpl) baseForm(ctx context.Context, key string, isJyutping bool) (string, error) {
+	candidates := baseForms(key)
+	if len(candidates) == 0 {
+		return "", nil
+	}
+	counts, err := s.repo.CountMeanings(ctx, append([]string{key}, candidates...))
+	if err != nil {
+		return "", fmt.Errorf("counting word forms: %w", err)
+	}
+	// Jyutping that no meaning mentions is not an English word.
+	if typed := counts[0]; typed.Exact >= minTypedMeanings || isJyutping && typed.Mentions == 0 {
+		return "", nil
+	}
+	for i, c := range counts[1:] {
+		if c.Exact > 0 && c.Mentions <= maxBaseMentions {
+			return candidates[i], nil
+		}
+	}
+	return "", nil
+}
+
+// searchForms searches the typed word together with q.BaseForm.
+func (s *serviceImpl) searchForms(ctx context.Context, q SearchQuery) (SearchResult, error) {
+	entries, err := s.repo.Search(ctx, q)
+	if err != nil {
+		return SearchResult{}, fmt.Errorf("searching word forms: %w", err)
+	}
+	counts, err := s.repo.CountTypes(ctx, q)
+	if err != nil {
+		return SearchResult{}, fmt.Errorf("counting word form types: %w", err)
+	}
+	result := buildSearchResult(q.Query, q.WordType, entries, counts)
+	result.BaseForm = q.BaseForm
+	return result, nil
 }
 
 // searchWildcard runs the explicit-pattern search path, a few at a time.
