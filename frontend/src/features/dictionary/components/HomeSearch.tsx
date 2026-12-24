@@ -1,7 +1,9 @@
 "use client";
 
+import { useRef } from "react";
 import { EntryCard } from "@/features/dictionary/components/EntryCard";
 import { SearchBar } from "@/features/dictionary/components/SearchBar";
+import { ShorterSearches } from "@/features/dictionary/components/ShorterSearches";
 import { SuggestionChips } from "@/features/dictionary/components/SuggestionChips";
 import { ToneLegend } from "@/features/dictionary/components/ToneLegend";
 import { CommonOnlyToggle } from "@/features/dictionary/components/CommonOnlyToggle";
@@ -25,6 +27,8 @@ export function HomeSearch() {
     total,
     typeCounts,
     untyped,
+    baseForm,
+    settled,
     loading,
     error,
   } = useSearch();
@@ -32,6 +36,14 @@ export function HomeSearch() {
   const starter = useStarterWords(register, !isSearching);
   const displayedEntries = isSearching ? entries : starter.entries;
   const groups = groupByCharacters(displayedEntries);
+  const nothingFound = isSearching && settled && entries.length === 0;
+  const resultsRef = useRef<HTMLElement>(null);
+
+  const searchShorter = (term: string) => {
+    setQuery(term);
+    // The tapped chip disappears, so move focus to where the results will be.
+    resultsRef.current?.focus({ preventScroll: true });
+  };
 
   return (
     <>
@@ -60,7 +72,12 @@ export function HomeSearch() {
         </div>
       )}
 
-      <section className="mt-6 space-y-4">
+      <section
+        ref={resultsRef}
+        tabIndex={-1}
+        aria-label="Results"
+        className="mt-6 space-y-4 focus:outline-none"
+      >
         {isSearching && loading && (
           <p className="text-center text-sm text-slate-500">Searching...</p>
         )}
@@ -69,10 +86,16 @@ export function HomeSearch() {
             {error}
           </p>
         )}
-        {isSearching && !loading && !error && entries.length === 0 && (
+        {nothingFound && (
           <p className="text-center text-sm text-slate-500">
             No entries found for &ldquo;{query}&rdquo;
             {wordType ? " with this word type" : ""}.
+          </p>
+        )}
+        {nothingFound && <ShorterSearches query={query} onSelect={searchShorter} />}
+        {isSearching && settled && baseForm && entries.length > 0 && (
+          <p className="text-xs text-slate-500">
+            Including results for &ldquo;{baseForm}&rdquo;
           </p>
         )}
         {isSearching && !error && entries.length > 0 && total > entries.length && (
