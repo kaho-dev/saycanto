@@ -69,7 +69,7 @@ func TestServiceSearchSplitPartsKeepFilteredEnglishEmpty(t *testing.T) {
 			if !errors.Is(err, c.err) || searches != c.searches {
 				t.Errorf("%s %+v: %d searches, err %v", name, c, searches, err)
 			}
-			if len(counted) == 0 || counted[0] != (SearchQuery{Query: "mgoi saai"}) {
+			if len(counted) == 0 || counted[0] != (SearchQuery{Query: "mgoi saai", JyutpingPrefix: true}) {
 				t.Errorf("%s: first count %+v, want the typed words unfiltered", name, counted)
 			}
 		}
@@ -113,11 +113,16 @@ func TestSearchRanksTonelessReading(t *testing.T) {
 		fixture("zung1-jau4", "zung1 jau4", "中游", 3.57, SourceCEDICT, "the middle stretches of a river", "midstream"),
 		fixture("nei5-hou2", "nei5 hou2", "你好", 4.69, SourceCEDICT, "hello; hi"),
 		fixture("nei5-hou2-maa1", "nei5 hou2 maa1", "你好嗎", 0, SourceCCCanto, "how are you?"),
+		// Here the shorter meanings, which relevance alone favours, are the rarer words.
+		fixture("hou2-hou2", "hou2 hou2", "好好", 4.92, SourceCEDICT, "in perfectly good condition; perfectly all right", "well; thoroughly; carefully; properly"),
+		fixture("hou6-hou6-2", "hou6 hou6", "浩浩", 2.08, SourceCEDICT, "vast", "expansive (universe)", "torrential (floods)"),
+		fixture("hou6-hou6", "hou6 hou6", "皓皓", 1.7, SourceCCCanto, "white and glistening"),
 	)
 	for query, want := range map[string][]string{
 		"so so":    {"ho2-ji5", "so1-so1", "jan1-ci2", "go1-kuk1"},
 		"zung jau": {"zung6-jau5", "zung6-jau5-2", "zung2-jau5", "zung1-jau4"},
 		"nei hou":  {"nei5-hou2", "nei5-hou2-maa1"},
+		"hou hou":  {"hou2-hou2", "hou6-hou6-2", "hou6-hou6", "nei5-hou2", "nei5-hou2-maa1"},
 		"lai ming": {"lai4-ming4", "ming4-lai6"},
 	} {
 		got, err := repo.Search(context.Background(), SearchQuery{Query: query, Reading: query, Limit: 10, JyutpingPrefix: true})
@@ -155,5 +160,31 @@ func TestServiceTonelessEndToEnd(t *testing.T) {
 		if len(res.Entries) == 0 || res.Entries[0].Traditional != want {
 			t.Errorf("%q: got %v, want %s first", query, ids(res.Entries), want)
 		}
+	}
+}
+
+// A filtered search is not retried when the typed words match only as prefixes.
+func TestServiceSearchFilteredPrefixMatchSkipsRetry(t *testing.T) {
+	hair := fixture("mou4", "mou4", "毛", 5.03, SourceCCCanto, "hair", "classifier for Chinese fractional monetary unit ( = 角[jiao3] )")
+	hall := fixture("jat1-jin4-tong4", "jat1 jin4 tong4", "一言堂", 2.64, SourceCCCanto,
+		"it is used to describe a person not listening to others, and who is undemocratic, a dictator")
+	hair.WordTypes, hall.WordTypes = []string{"noun"}, []string{"noun"}
+	res, err := NewService(seededRepo(t, hair, hall)).Search(context.Background(), SearchQuery{Query: "unit ji", WordType: "noun"})
+	if err != nil || res.Total != 0 || len(res.Entries) != 0 {
+		t.Fatalf("got %v, total %d, err %v; want nothing", ids(res.Entries), res.Total, err)
+	}
+}
+
+func TestServiceSearchRetriedSplitPartsCountByPrefix(t *testing.T) {
+	const thanks = "thank you very much (for services"
+	svc := NewService(seededRepo(t,
+		fixture("m4-goi1-saai3", "m4 goi1 saai3", "唔該晒", 1.24, SourceCCCanto, thanks+" received as opposed to gifts)"),
+		fixture("m4-goi1-saai3-2", "m4 goi1 saai3", "唔該嗮", 0, SourceCCCanto, thanks, "favors rather than gifts) [colloquial]"),
+		fixture("m4-goi1-saai3-nei5", "m4 goi1 saai3 nei5", "唔該嗮你", 0, SourceCCCanto, thanks, "favors rather than gifts) [colloquial]"),
+		fixture("m4-goi1-saai3-nei5-2", "m4 goi1 saai3 nei5", "唔該晒你", 0, SourceCCCanto, thanks, "favors rather than gifts) [colloquial]"),
+	))
+	res, err := svc.Search(context.Background(), SearchQuery{Query: "mgoi saai", Limit: 1})
+	if err != nil || res.Total != 4 || len(res.Entries) != 1 {
+		t.Fatalf("got %v, total %d, err %v; want 1 of 4", ids(res.Entries), res.Total, err)
 	}
 }

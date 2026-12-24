@@ -112,7 +112,8 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 	countPrefix := jyutpingPrefix && !partsSplit
 	if retry && partsSplit && (register != "" || wordType != "" || q.Common) {
 		// Words the dictionary has, only not under these filters, are not Jyutping.
-		typed, err := s.repo.CountTypes(ctx, SearchQuery{Query: trimmed})
+		// They are matched as prefixes, like the unfiltered search for them.
+		typed, err := s.repo.CountTypes(ctx, SearchQuery{Query: trimmed, JyutpingPrefix: true})
 		if err != nil {
 			return SearchResult{}, fmt.Errorf("counting the typed words: %w", err)
 		}
