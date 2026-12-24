@@ -3,6 +3,7 @@ package dictionary
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -186,5 +187,81 @@ func TestServiceSearchRetriedSplitPartsCountByPrefix(t *testing.T) {
 	res, err := svc.Search(context.Background(), SearchQuery{Query: "mgoi saai", Limit: 1})
 	if err != nil || res.Total != 4 || len(res.Entries) != 1 {
 		t.Fatalf("got %v, total %d, err %v; want 1 of 4", ids(res.Entries), res.Total, err)
+	}
+}
+
+func TestServiceSearchTypedTotalIgnoresPrefixMatches(t *testing.T) {
+	entries := []Entry{
+		fixture("ho2-ji5", "ho2 ji5", "可以", 6.43, SourceCCCanto, "so so"),
+		fixture("maa4-maa2", "maa4 maa2", "麻麻", 4.1, SourceCustom, "just so so"),
+		fixture("so1-faa2", "so1 faa2", "梳化", 4.5, SourceCEDICT, "sofa"),
+		fixture("so1-so1", "so1 so1", "疏疏", 0, SourceCEDICT, "sparse"),
+		fixture("faan1-gaan2", "faan1 gaan2", "番梘", 3.0, SourceCEDICT, "soap"),
+	}
+	for i := range entries {
+		entries[i].WordTypes = []string{"noun"}
+	}
+	res, err := NewService(seededRepo(t, entries...)).Search(context.Background(), SearchQuery{Query: "so so", WordType: "noun"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Entries) != 2 || res.Total != 2 || res.TypeCounts["noun"] != 2 {
+		t.Errorf("got %v, total %d, types %v; want the 2 whole-word nouns", ids(res.Entries), res.Total, res.TypeCounts)
+	}
+}
+
+// uncappedRepo lets a search list every match, so the list can be compared with the total.
+type uncappedRepo struct{ Repository }
+
+func (r uncappedRepo) Search(ctx context.Context, q SearchQuery) ([]Entry, error) {
+	q.Limit = 10000
+	return r.Repository.Search(ctx, q)
+}
+
+func TestServiceSearchTypedTotalMatchesList(t *testing.T) {
+	syllables := strings.Fields("so do go no to me he we be hi lo mo fan pan man sung long song hong ping sing ding tong gong")
+	var entries []Entry
+	var phrases []string
+	for i, a := range syllables {
+		for j, b := range syllables {
+			phrase, id := a+" "+b, fmt.Sprintf("%d-%d", i, j)
+			phrases = append(phrases, phrase)
+			// Every pair is a toned reading, found by the retry.
+			read := fixture(id, a+"1 "+b+"1", "字"+id, 5, SourceCEDICT, "x")
+			read.WordTypes = []string{"noun", "verb"}
+			entries = append(entries, read)
+			// Every second pair is also an English meaning, noun or verb, found by the first search.
+			if (i+j)%2 == 0 {
+				meant := fixture("w"+id, "zi6", "詞"+id, 5, SourceCEDICT, phrase)
+				meant.WordTypes = []string{[]string{"noun", "verb"}[(i+j)/2%2]}
+				entries = append(entries, meant)
+			}
+		}
+	}
+	if len(phrases) < 500 {
+		t.Fatalf("only %d phrases", len(phrases))
+	}
+	svc := NewService(uncappedRepo{seededRepo(t, entries...)})
+	first, retried := map[string]int{}, map[string]int{}
+	for _, phrase := range phrases {
+		if _, prefix, ok := classifyJyutping(phrase); !ok || !prefix {
+			t.Fatalf("%q is not read as tone-less Jyutping", phrase)
+		}
+		for _, wordType := range []string{"noun", "verb"} {
+			res := search(t, svc, SearchQuery{Query: phrase, WordType: wordType})
+			if res.Total != len(res.Entries) || res.Total == 0 {
+				t.Fatalf("%q %s: total %d, list %d", phrase, wordType, res.Total, len(res.Entries))
+			}
+			if strings.HasPrefix(res.Entries[0].ID, "w") {
+				first[wordType]++
+			} else {
+				retried[wordType]++
+			}
+		}
+	}
+	for _, wordType := range []string{"noun", "verb"} {
+		if first[wordType] == 0 || retried[wordType] == 0 {
+			t.Errorf("%s: first search %d, retry %d; want both", wordType, first[wordType], retried[wordType])
+		}
 	}
 }
