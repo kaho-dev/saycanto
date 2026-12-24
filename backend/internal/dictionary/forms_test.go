@@ -195,7 +195,7 @@ func TestSearchBaseFormOrder(t *testing.T) {
 		return Entry{ID: id, Frequency: freq, English: english}
 	}
 	repo := seededRepo(t,
-		word("rest", 7, "zorbsy"),
+		Entry{ID: "rest", Frequency: 7, Source: SourceCustom, English: []string{"zorbsy"}},
 		// Curated, so it would lead the base matches if they had no tier of their own.
 		Entry{ID: "words", Frequency: 6, Source: SourceCustom, English: []string{"a zorb ball"}},
 		word("base-buried", 5, "ball", "zorb"),
