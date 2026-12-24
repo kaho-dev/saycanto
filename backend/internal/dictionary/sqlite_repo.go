@@ -204,9 +204,10 @@ func (r *SQLiteRepository) Search(ctx context.Context, q SearchQuery) ([]Entry, 
 	}
 	// Ranking tiers:
 	//   0 exact: the query equals one meaning (gloss key), the whole Jyutping, or the headword;
-	//   1 whole words: every query word appears as a whole word in the glosses or Jyutping;
-	//   2 the rest (prefix matches such as "butt" for "but").
-	// Within a tier: hand-curated entries first. Among exact matches, how common the word is decides,
+	//   1 reading: tone-less Jyutping (q.Reading) is the whole Jyutping apart from its tones;
+	//   2 whole words: every query word appears as a whole word in the glosses or Jyutping;
+	//   3 the rest (prefix matches such as "butt" for "but").
+	// Within a tier: hand-curated entries first. Among exact and reading matches, how common the word is decides,
 	// lowered by how far down the entry's meanings the match is (see senseIndexSQL).
 	// Among looser matches relevance decides first, so a common word that merely mentions the
 	// query does not jump ahead. Register is the last tie-break.
@@ -224,6 +225,15 @@ func (r *SQLiteRepository) Search(ctx context.Context, q SearchQuery) ([]Entry, 
 		ELSE 0 END)`
 	args = append(args, exactArgs...)
 
+	readingSQL := "0"
+	var readingArgs []any
+	if q.Reading != "" {
+		// Reading holds only a-z and spaces, so the pattern has no other wildcards.
+		readingSQL = `lower(e.jyutping) GLOB ?`
+		readingArgs = []any{strings.ReplaceAll(q.Reading, " ", "[1-6] ") + "[1-6]"}
+		args = append(args, readingArgs...)
+	}
+
 	wholeSQL := "0"
 	words := queryWords(q.Query)
 	slices.Sort(words) // each word needs testing only once
@@ -239,15 +249,16 @@ func (r *SQLiteRepository) Search(ctx context.Context, q SearchQuery) ([]Entry, 
 
 	querySQL += `
 		ORDER BY
-			CASE WHEN ` + exactSQL + ` THEN 0 WHEN ` + wholeSQL + ` THEN 1 ELSE 2 END,
+			CASE WHEN ` + exactSQL + ` THEN 0 WHEN ` + readingSQL + ` THEN 1 WHEN ` + wholeSQL + ` THEN 2 ELSE 3 END,
 			CASE WHEN e.source = 'custom' THEN 0 ELSE 1 END,
-			CASE WHEN ` + exactSQL + ` THEN -(e.freq - ` + senseRankPenalty + ` * ` + senseIndexSQL + `) ELSE 0 END,
+			CASE WHEN ` + exactSQL + ` OR ` + readingSQL + ` THEN -(e.freq - ` + senseRankPenalty + ` * ` + senseIndexSQL + `) ELSE 0 END,
 			bm25(entries_fts, 0.0, 10.0, 5.0, 2.0, 2.0),
 			e.freq DESC,
 			CASE WHEN e.register = 'spoken' THEN 0 WHEN e.register = 'both' THEN 1 ELSE 2 END
 		LIMIT ?
 	`
 	args = append(args, exactArgs...)
+	args = append(args, readingArgs...)
 	args = append(args, key, key, key)
 	args = append(args, q.Limit)
 

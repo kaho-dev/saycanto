@@ -82,6 +82,12 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 		normalized, jyutpingPrefix, isJyutping = trimmed, false, false
 	}
 
+	// Jyutping with no tone at all also ranks words read exactly that way.
+	reading := ""
+	if isJyutping && !hasToneDigit(normalized) {
+		reading = normalized
+	}
+
 	// Search the query exactly as typed first, so normal English queries behave
 	// exactly as before. Only when nothing matches do we retry with the spaced
 	// Jyutping form.
@@ -92,6 +98,7 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 		WordType: wordType,
 		Limit:    limit,
 		Common:   q.Common,
+		Reading:  reading,
 	})
 	if err != nil {
 		return SearchResult{}, err
@@ -99,8 +106,21 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 	// Without a type filter, a Jyutping form that differs only in case and spacing
 	// is the same search again. With one, the retry switches to prefixes.
 	sameAsTyped := strings.EqualFold(normalized, strings.Join(strings.Fields(trimmed), " "))
-	if len(entries) == 0 && isJyutping && (wordType != "" || !sameAsTyped) {
-		effectiveQuery = normalized
+	retry := len(entries) == 0 && isJyutping && (wordType != "" || !sameAsTyped)
+	// Spaced words that had to be split further are counted as typed, unless retried.
+	partsSplit := isJyutping && !sameAsTyped && len(strings.Fields(trimmed)) > 1
+	countPrefix := jyutpingPrefix && !partsSplit
+	if retry && partsSplit && (register != "" || wordType != "" || q.Common) {
+		// Words the dictionary has, only not under these filters, are not Jyutping.
+		// They are matched as prefixes, like the unfiltered search for them.
+		typed, err := s.repo.CountTypes(ctx, SearchQuery{Query: trimmed, JyutpingPrefix: true})
+		if err != nil {
+			return SearchResult{}, fmt.Errorf("counting the typed words: %w", err)
+		}
+		retry = typed.Total == 0
+	}
+	if retry {
+		effectiveQuery, countPrefix = normalized, jyutpingPrefix
 		entries, err = s.repo.Search(ctx, SearchQuery{
 			Query:          normalized,
 			Register:       register,
@@ -108,6 +128,7 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 			Limit:          limit,
 			Common:         q.Common,
 			JyutpingPrefix: jyutpingPrefix,
+			Reading:        reading,
 		})
 		if err != nil {
 			return SearchResult{}, err
@@ -124,7 +145,7 @@ func (s *serviceImpl) Search(ctx context.Context, q SearchQuery) (SearchResult, 
 		Query:          effectiveQuery,
 		Register:       register,
 		Common:         q.Common,
-		JyutpingPrefix: jyutpingPrefix,
+		JyutpingPrefix: countPrefix,
 	})
 	if err != nil {
 		return SearchResult{}, err

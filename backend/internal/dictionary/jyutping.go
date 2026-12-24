@@ -2,6 +2,7 @@ package dictionary
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -40,6 +41,8 @@ var (
 // whole-word match the stored toned forms ("m" does not match "m4"), so they
 // must be matched as prefixes. A fully toned phrase ("m4 goi1") matches
 // whole-word and is returned with prefix=false to behave exactly as before.
+// In a spaced phrase each part is one syllable or a compact run of several
+// ("mgoi saai").
 // Anything that is not a complete Jyutping split — English, a single syllable,
 // or non-ASCII text — is returned unchanged with ok=false.
 func classifyJyutping(raw string) (normalized string, prefix bool, ok bool) {
@@ -50,28 +53,21 @@ func classifyJyutping(raw string) (normalized string, prefix bool, ok bool) {
 
 	var syllables []string
 	if strings.ContainsAny(lower, " \t\n") {
-		// A user-typed space makes the syllable boundaries explicit, so we trust
-		// the split and only require each field to be a valid syllable.
-		syllables = strings.Fields(lower)
-		for _, s := range syllables {
-			if !jyutpingSyllableRe.MatchString(s) {
+		// A part that is one valid syllable is trusted, since the user typed its
+		// boundaries. Any other part must split like compact input.
+		for _, part := range strings.Fields(lower) {
+			if jyutpingSyllableRe.MatchString(part) {
+				syllables = append(syllables, part)
+				continue
+			}
+			split := splitCompact(part)
+			if split == nil {
 				return raw, false, false
 			}
+			syllables = append(syllables, split...)
 		}
 	} else {
-		// Compact input must be segmented. Tone digits make a compact string
-		// unambiguous; without them a full valid split is only trusted when every
-		// syllable ends in a strong final, otherwise short open syllables would
-		// let ordinary English words such as "doze" or "bean" through as a false
-		// Jyutping retry.
-		syllables = segmentJyutping(lower)
-		if !hasToneDigit(lower) {
-			for _, s := range syllables {
-				if weakJyutpingFinal(s) {
-					return raw, false, false
-				}
-			}
-		}
+		syllables = splitCompact(lower)
 	}
 	if len(syllables) < 2 {
 		return raw, false, false
@@ -82,6 +78,18 @@ func classifyJyutping(raw string) (normalized string, prefix bool, ok bool) {
 		}
 	}
 	return strings.Join(syllables, " "), false, true
+}
+
+// splitCompact splits an unspaced run into syllables, or returns nil. Tone digits
+// make such a run unambiguous; without them the split is only trusted when every
+// syllable ends in a strong final, otherwise short open syllables would let
+// ordinary English words such as "doze" or "bean" pass as Jyutping.
+func splitCompact(s string) []string {
+	syllables := segmentJyutping(s)
+	if !hasToneDigit(s) && slices.ContainsFunc(syllables, weakJyutpingFinal) {
+		return nil
+	}
+	return syllables
 }
 
 func hasToneDigit(s string) bool {

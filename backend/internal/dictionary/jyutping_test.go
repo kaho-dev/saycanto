@@ -54,6 +54,12 @@ func TestClassifyJyutping(t *testing.T) {
 		{"m goi", "m goi", true, true},
 		{"nei hou", "nei hou", true, true},
 		{"m4 goi1", "m4 goi1", false, true},
+		// A compact part of a spaced phrase is split too.
+		{"mgoi saai", "m goi saai", true, true},
+		{"mgoi saai3", "m goi saai3", true, true},
+		{"m4goi1 saai3", "m4 goi1 saai3", false, true},
+		{"doze saai", "doze saai", false, false},
+		{"nei water", "nei water", false, false},
 		// English and single-syllable or non-segmentable input stays unchanged.
 		{"water", "water", false, false},
 		{"thank you", "thank you", false, false},

@@ -96,6 +96,8 @@ type SearchQuery struct {
 	// JyutpingPrefix matches the query's Latin tokens as FTS prefixes instead of
 	// whole words, so tone-less Jyutping syllables find their stored toned forms.
 	JyutpingPrefix bool
+	// Reading is the search as tone-less Jyutping syllables ("nei hou"), or "".
+	Reading string
 	// WildcardPattern is the escaped LIKE form of an explicit * / ? query, used
 	// only by SearchWildcard.
 	WildcardPattern string
