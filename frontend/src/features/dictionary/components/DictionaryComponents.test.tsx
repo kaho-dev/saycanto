@@ -104,6 +104,23 @@ describe("dictionary components", () => {
     expect(screen.getByText("Copied!")).toBeInTheDocument();
   });
 
+  it("takes a custom label and group name on SuggestionChips", () => {
+    render(
+      <SuggestionChips
+        suggestions={["go home"]}
+        label="Try a shorter search:"
+        groupLabel="Shorter searches"
+        onSelect={() => {}}
+      />
+    );
+
+    const group = screen.getByRole("group", { name: "Shorter searches" });
+    expect(group).toHaveTextContent("Try a shorter search:");
+    expect(screen.getByRole("button", { name: "go home" }).className).toContain(
+      "max-w-full break-words"
+    );
+  });
+
   it("renders SuggestionChips and triggers onSelect when clicked", () => {
     const onSelect = vi.fn();
     render(<SuggestionChips activeQuery="water" onSelect={onSelect} />);

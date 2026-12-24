@@ -50,6 +50,8 @@ export interface SearchResult {
   typeCounts?: Partial<Record<WordType, number>>;
   /** Matches with no known word type. */
   untyped?: number;
+  /** The base form also searched for, lowercase; may be present with 0 entries. */
+  baseForm?: string;
 }
 
 export interface ListWordsResult {

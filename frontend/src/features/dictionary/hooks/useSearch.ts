@@ -24,6 +24,10 @@ export interface UseSearchState {
   total: number;
   typeCounts: Partial<Record<WordType, number>>;
   untyped: number;
+  /** The base form the last answer also searched for, or "". */
+  baseForm: string;
+  /** True when the results shown answer the current query and filters. */
+  settled: boolean;
   loading: boolean;
   error: string | null;
 }
@@ -108,6 +112,8 @@ export function useSearch(debounceMs = 200): UseSearchState {
   const [total, setTotal] = useState(0);
   const [typeCounts, setTypeCounts] = useState<Partial<Record<WordType, number>>>({});
   const [untyped, setUntyped] = useState(0);
+  const [baseForm, setBaseForm] = useState("");
+  const [answeredKey, setAnsweredKey] = useState("");
   const [loading, setLoading] = useState(initial.query.trim() !== "");
   const [error, setError] = useState<string | null>(null);
 
@@ -118,6 +124,7 @@ export function useSearch(debounceMs = 200): UseSearchState {
     setCommonOnly(filters.commonOnly);
   }, []);
   useSearchAddress({ query, register, wordType, commonOnly }, restore);
+  const searchKey = JSON.stringify([query.trim(), register, wordType, commonOnly]);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -126,6 +133,8 @@ export function useSearch(debounceMs = 200): UseSearchState {
       setTotal(0);
       setTypeCounts({});
       setUntyped(0);
+      setBaseForm("");
+      setAnsweredKey("");
       setError(null);
       setLoading(false);
       return;
@@ -147,6 +156,8 @@ export function useSearch(debounceMs = 200): UseSearchState {
         setTotal(res.total);
         setTypeCounts(res.typeCounts ?? {});
         setUntyped(res.untyped ?? 0);
+        setBaseForm(res.baseForm ?? "");
+        setAnsweredKey(searchKey);
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
           setError(err instanceof Error ? err.message : "Search failed");
@@ -162,7 +173,7 @@ export function useSearch(debounceMs = 200): UseSearchState {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, register, wordType, commonOnly, debounceMs]);
+  }, [query, register, wordType, commonOnly, searchKey, debounceMs]);
 
   return {
     query,
@@ -177,6 +188,8 @@ export function useSearch(debounceMs = 200): UseSearchState {
     total,
     typeCounts,
     untyped,
+    baseForm,
+    settled: answeredKey === searchKey && !loading && !error,
     loading,
     error,
   };

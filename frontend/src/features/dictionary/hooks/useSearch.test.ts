@@ -141,6 +141,70 @@ describe("useSearch", () => {
     expect(result.current.entries).toEqual([]);
   });
 
+  describe("answered search", () => {
+    async function wait() {
+      await act(async () => {
+        vi.advanceTimersByTime(100);
+      });
+    }
+
+    it("exposes baseForm and clears it when a response has none", async () => {
+      vi.spyOn(api, "searchDictionary")
+        .mockResolvedValueOnce({ query: "apples", baseForm: "apple", total: 0, entries: [] })
+        .mockResolvedValue({ query: "water", total: 0, entries: [] });
+      const { result } = renderHook(() => useSearch(100));
+      type(result, "apples");
+      await wait();
+      expect(result.current.baseForm).toBe("apple");
+
+      type(result, "water");
+      await wait();
+      expect(result.current.baseForm).toBe("");
+    });
+
+    it("is settled only while the answer matches the search", async () => {
+      vi.spyOn(api, "searchDictionary").mockResolvedValue({
+        query: "apples",
+        baseForm: "apple",
+        total: 0,
+        entries: [],
+      });
+      const { result } = renderHook(() => useSearch(100));
+      expect(result.current.settled).toBe(false);
+
+      type(result, "apples");
+      expect(result.current.settled).toBe(false);
+      await wait();
+      expect(result.current.settled).toBe(true);
+
+      act(() => result.current.setRegister("formal"));
+      expect(result.current.settled).toBe(false);
+      await wait();
+      expect(result.current.settled).toBe(true);
+
+      type(result, "");
+      expect(result.current).toMatchObject({ settled: false, baseForm: "" });
+      type(result, "apples");
+      expect(result.current.settled).toBe(false);
+    });
+
+    it("is not settled while loading or after an error", async () => {
+      let fail: (reason: Error) => void = () => {};
+      vi.spyOn(api, "searchDictionary").mockReturnValue(
+        new Promise((_, reject) => {
+          fail = reject;
+        })
+      );
+      const { result } = renderHook(() => useSearch(100));
+      type(result, "water");
+      await wait();
+      expect(result.current).toMatchObject({ loading: true, settled: false });
+
+      await act(async () => fail(new Error("Network error")));
+      expect(result.current).toMatchObject({ loading: false, settled: false });
+    });
+  });
+
   describe("page address", () => {
     beforeEach(() => {
       vi.spyOn(api, "searchDictionary").mockResolvedValue({
