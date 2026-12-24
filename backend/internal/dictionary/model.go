@@ -98,6 +98,9 @@ type SearchQuery struct {
 	JyutpingPrefix bool
 	// Reading is the search as tone-less Jyutping syllables ("nei hou"), or "".
 	Reading string
+	// BaseForm is a second word to search for, the one Query is a plural, -ing or
+	// -ed form of, or "".
+	BaseForm string
 	// WildcardPattern is the escaped LIKE form of an explicit * / ? query, used
 	// only by SearchWildcard.
 	WildcardPattern string
@@ -113,7 +116,14 @@ type SearchResult struct {
 	// filter can show every option. Untyped counts matches with no known word type.
 	TypeCounts map[string]int `json:"typeCounts"`
 	Untyped    int            `json:"untyped"`
+	// BaseForm is the word also searched for when the query is a plural, -ing or -ed
+	// form with few meanings of its own, whatever the filters or limit.
+	BaseForm string `json:"baseForm,omitempty"`
 }
+
+// MeaningCount says how many entries have a word as a whole meaning (Exact) and
+// anywhere in their meanings (Mentions).
+type MeaningCount struct{ Exact, Mentions int }
 
 // TypeCounts is the per-word-type breakdown of a search's matches.
 type TypeCounts struct {
