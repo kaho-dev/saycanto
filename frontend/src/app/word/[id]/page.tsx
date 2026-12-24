@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { BackToSearchLink } from "@/features/dictionary/components/BackToSearchLink";
 import { getWordById, searchDictionary } from "@/features/dictionary/api/dictionaryApi";
 import { EntryCard } from "@/features/dictionary/components/EntryCard";
 import { ToneLegend } from "@/features/dictionary/components/ToneLegend";
@@ -38,12 +38,7 @@ export default async function WordDetailPage({
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-12">
-      <Link
-        href="/"
-        className="mb-6 inline-block text-sm font-medium text-indigo-600 hover:underline"
-      >
-        ← Back to search
-      </Link>
+      <BackToSearchLink />
       <div className="mb-6">
         <ToneLegend />
       </div>

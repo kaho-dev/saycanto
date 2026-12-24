@@ -3,10 +3,28 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useSearch } from "./useSearch";
 import * as api from "../api/dictionaryApi";
 
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(window.location.search),
+}));
+
+function openAt(address: string) {
+  window.history.replaceState(null, "", address);
+}
+
+function currentAddress() {
+  return window.location.pathname + window.location.search;
+}
+
+function type(result: { current: ReturnType<typeof useSearch> }, query: string) {
+  act(() => result.current.setQuery(query));
+}
+
 describe("useSearch", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.restoreAllMocks();
+    openAt("/");
+    sessionStorage.clear();
   });
 
   it("returns empty entries when query is blank", () => {
@@ -121,5 +139,151 @@ describe("useSearch", () => {
 
     expect(spy).not.toHaveBeenCalled();
     expect(result.current.entries).toEqual([]);
+  });
+
+  describe("page address", () => {
+    beforeEach(() => {
+      vi.spyOn(api, "searchDictionary").mockResolvedValue({
+        query: "water",
+        total: 0,
+        entries: [],
+      });
+    });
+
+    it("writes /?q=water without adding history", () => {
+      const length = window.history.length;
+      const { result } = renderHook(() => useSearch());
+      type(result, "water");
+
+      expect(currentAddress()).toBe("/?q=water");
+      expect(window.history.length).toBe(length);
+      expect(sessionStorage.getItem("saycanto:last-search")).toBe("/?q=water");
+    });
+
+    it("loads the search from the address and starts loading", async () => {
+      openAt("/?q=water&register=spoken&type=noun&common=true");
+      const { result } = renderHook(() => useSearch(50));
+
+      expect(result.current).toMatchObject({
+        query: "water",
+        register: "spoken",
+        wordType: "noun",
+        commonOnly: true,
+        loading: true,
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(50);
+      });
+      expect(result.current.loading).toBe(false);
+    });
+
+    it("clearing the box gives /", () => {
+      openAt("/?q=water");
+      const { result } = renderHook(() => useSearch());
+      type(result, "");
+
+      expect(currentAddress()).toBe("/");
+    });
+
+    it("leaves /?type=xyz alone", () => {
+      openAt("/?type=xyz");
+      const spy = vi.spyOn(window.history, "replaceState");
+      renderHook(() => useSearch());
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+
+      expect(spy).not.toHaveBeenCalled();
+    });
+
+    it("spaces out writes while typing", () => {
+      const spy = vi.spyOn(window.history, "replaceState");
+      const { result } = renderHook(() => useSearch(10_000));
+      for (const query of ["w", "wa", "wat", "wate", "water"]) {
+        type(result, query);
+        act(() => {
+          vi.advanceTimersByTime(100);
+        });
+      }
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(currentAddress()).toBe("/?q=w");
+
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(currentAddress()).toBe("/?q=water");
+    });
+
+    it("flushes a pending write on a link click, but not on other clicks", () => {
+      document.body.insertAdjacentHTML(
+        "beforeend",
+        '<p id="text">text</p><a href="#word"><span id="word">word</span></a>'
+      );
+      // jsdom cannot navigate; the capture listener under test runs before this.
+      document.querySelector("a")?.addEventListener("click", (e) => e.preventDefault());
+      const { result } = renderHook(() => useSearch());
+      type(result, "w");
+      type(result, "water");
+
+      act(() => document.getElementById("text")?.click());
+      expect(currentAddress()).toBe("/?q=w");
+      act(() => document.getElementById("word")?.click());
+      expect(currentAddress()).toBe("/?q=water");
+      document.body.innerHTML = "";
+    });
+
+    it("does not write when off the home page", () => {
+      const { result, unmount } = renderHook(() => useSearch());
+      type(result, "w");
+      type(result, "water");
+      openAt("/word/abc");
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+
+      expect(currentAddress()).toBe("/word/abc");
+      unmount();
+    });
+
+    it("drops a pending write on unmount", () => {
+      const { result, unmount } = renderHook(() => useSearch());
+      type(result, "w");
+      type(result, "water");
+      unmount();
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+
+      expect(currentAddress()).toBe("/?q=w");
+    });
+
+    it("follows popstate between home entries only", () => {
+      const { result } = renderHook(() => useSearch());
+      type(result, "water");
+
+      openAt("/?q=rice&register=formal");
+      act(() => {
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      expect(result.current.query).toBe("rice");
+      expect(result.current.register).toBe("formal");
+
+      openAt("/saved");
+      act(() => {
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      expect(result.current.query).toBe("rice");
+    });
+
+    it("survives replaceState throwing", () => {
+      vi.spyOn(window.history, "replaceState").mockImplementation(() => {
+        throw new Error("SecurityError");
+      });
+      const { result } = renderHook(() => useSearch());
+
+      expect(() => type(result, "water")).not.toThrow();
+      expect(result.current.query).toBe("water");
+    });
   });
 });
