@@ -230,10 +230,10 @@ func TestServiceSearchTypedTotalMatchesList(t *testing.T) {
 			read := fixture(id, a+"1 "+b+"1", "字"+id, 5, SourceCEDICT, "x")
 			read.WordTypes = []string{"noun", "verb"}
 			entries = append(entries, read)
-			// Every second pair is also an English meaning, found by the first search.
+			// Every second pair is also an English meaning, noun or verb, found by the first search.
 			if (i+j)%2 == 0 {
 				meant := fixture("w"+id, "zi6", "詞"+id, 5, SourceCEDICT, phrase)
-				meant.WordTypes = []string{"noun"}
+				meant.WordTypes = []string{[]string{"noun", "verb"}[(i+j)/2%2]}
 				entries = append(entries, meant)
 			}
 		}
@@ -242,7 +242,7 @@ func TestServiceSearchTypedTotalMatchesList(t *testing.T) {
 		t.Fatalf("only %d phrases", len(phrases))
 	}
 	svc := NewService(uncappedRepo{seededRepo(t, entries...)})
-	first, retried := 0, 0
+	first, retried := map[string]int{}, map[string]int{}
 	for _, phrase := range phrases {
 		if _, prefix, ok := classifyJyutping(phrase); !ok || !prefix {
 			t.Fatalf("%q is not read as tone-less Jyutping", phrase)
@@ -253,13 +253,15 @@ func TestServiceSearchTypedTotalMatchesList(t *testing.T) {
 				t.Fatalf("%q %s: total %d, list %d", phrase, wordType, res.Total, len(res.Entries))
 			}
 			if strings.HasPrefix(res.Entries[0].ID, "w") {
-				first++
+				first[wordType]++
 			} else {
-				retried++
+				retried[wordType]++
 			}
 		}
 	}
-	if first == 0 || retried == 0 {
-		t.Errorf("first search %d, retry %d; want both", first, retried)
+	for _, wordType := range []string{"noun", "verb"} {
+		if first[wordType] == 0 || retried[wordType] == 0 {
+			t.Errorf("%s: first search %d, retry %d; want both", wordType, first[wordType], retried[wordType])
+		}
 	}
 }
